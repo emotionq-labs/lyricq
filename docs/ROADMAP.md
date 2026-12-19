@@ -15,7 +15,9 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Tried and dropped** (numbers in `HISTORY.md`): a line-start offset, energy-rise snapping, spectral-flux snapping,
   whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
   re-alignment in a short window.
-- **Next ideas:** voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
+- **Status:** plateau with the whisper backend (analysis in `HISTORY.md`: misses are spread just outside ±0.3 s and
+  mostly high-confidence). Paused until the CTC backend exists.
+- **Remaining ideas:** voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
   frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
 - **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
@@ -35,10 +37,11 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 ## 2. GUI (M3)
 
 ### R4. Tauri editor
-- `crates/lyricq-gui` (Tauri 2, plain HTML/JS/CSS like MasterQ, reuse its `theme.js`): load → align with progress →
-  editor (waveform, karaoke highlight, drag boundaries, tap-sync, low-confidence highlight, undo, save JSON) → export
-  (CSV *Add frame columns* + fps). *Fast*/*Accurate* buttons; install the CLI from the GUI.
-- **Done when:** one song is finished in under 5 minutes with auto-align + correction.
+- First version exists (see `HISTORY.md`): load → align with progress → waveform editor (karaoke line, edge drag,
+  tap-sync, nudge, low-confidence marks, undo, save JSON) → export with CSV frame columns.
+- Still to do: drive the real window on the owner's songs and fix what feels slow; word-level editing (drag word
+  edges); install the CLI from the GUI (like MasterQ R13); a release bundle once R5 exists.
+- **Done when:** one song is finished in under 5 minutes with auto-align + correction (owner's test).
 
 ## 3. Release and distribution (M4)
 

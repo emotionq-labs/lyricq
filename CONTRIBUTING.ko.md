@@ -65,6 +65,7 @@ C/C++ 툴체인(whisper.cpp)이 필요합니다. 타이밍에 영향을 줄 수 
 `examples/m0.rs` + `scripts/eval_lines.py`)를 써서 변경 전후를 측정하고, 그 수치를 pull request와 `docs/HISTORY.ko.md`에 적습니다.
 권리가 없는 음원은 커밋하지 않습니다.
 
-GUI(`crates/lyricq-gui`, Tauri 2, MasterQ처럼 순수 HTML/JS/CSS 프런트엔드)는 예정되어 있습니다. `docs/ROADMAP.ko.md`를 참고하세요.
+GUI(`crates/lyricq-gui`, Tauri 2, MasterQ처럼 순수 HTML/JS/CSS 프런트엔드)는 로직을 `src/ops.rs`에 두고(Tauri 없이 테스트),
+`src/lib.rs`는 명령 연결만 합니다. Linux에서 워크스페이스를 빌드하려면 WebKitGTK(`libwebkit2gtk-4.1-dev`, `.github/workflows/ci.yml` 참고)가 필요합니다.
 
 기여하면 기여물이 MIT OR Apache-2.0 이중 라이선스로 제공되는 데 동의한 것으로 봅니다.

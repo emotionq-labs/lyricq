@@ -2,3 +2,4 @@ target/
 .DS_Store
 lyrics/
 __pycache__/
+crates/lyricq-gui/gen/

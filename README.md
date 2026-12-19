@@ -10,10 +10,12 @@ macOS, Windows and Linux.
   cost local accuracy instead of producing wrong lyrics.
 - **Multilingual**: Korean, English, Japanese, Chinese and the other languages Whisper knows, including songs that
   mix languages.
-- **CLI now, GUI next**: the GUI editor is on the [roadmap](docs/ROADMAP.md); both share `lyricq-core`.
+- **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
+  share `lyricq-core`.
 
-> Status: `0.1.0` (unreleased). CLI MVP with vocal separation. Measured on one Korean/English song: line starts within
-> 0.3 s for 75–89 % and within 0.5 s for 92–98 % of lines, depending on the model (see [docs/HISTORY.md](docs/HISTORY.md)).
+> Status: `0.1.0` (unreleased). On an 8-song benchmark (Korean, English, mixed) line starts are within 0.3 s for 81 %
+> (`fast`) / 83 % (`accurate`) of lines and within 1 s for ~95 % (see [docs/HISTORY.md](docs/HISTORY.md)). The GUI
+> editor is a first version: build it from source.
 
 ## Install
 
@@ -27,6 +29,30 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: adds Apple GP
 LyricQ always runs on the CPU unless you pass `--gpu` (which needs a build with GPU support).
 
 Prebuilt binaries and installers will be published with the first release.
+
+## Desktop editor (GUI)
+
+```bash
+cargo run --release -p lyricq-gui --features metal   # macOS with GPU; drop --features metal elsewhere
+```
+
+Drop a song (its lyrics file with the same name is picked up automatically) or a timeline `.json`, choose *Fast* or
+*Accurate* and press *Align*; the first run downloads the model. Then fix the timeline while listening:
+
+| Key / action | Effect |
+|---|---|
+| Space | Play / pause |
+| Enter | Tap: the selected line starts at the playhead, the next line is selected |
+| `]` | The selected line ends at the playhead |
+| ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
+| ↑ / ↓ | Select the previous / next line |
+| Drag a line edge in the waveform | Move that line's start or end |
+| ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y) | Undo / redo |
+| ⌘S (Ctrl+S) | Save the timeline JSON |
+
+Lines below confidence 0.6 are red until you edit them. Words and syllables follow their line when it moves. Lines stay
+in order: a line moved past its neighbour pushes it along. *Export* writes any of the formats (CSV frame columns
+included) to `lyrics/` next to the audio, and never overwrites a file unless you tick *Overwrite existing files*.
 
 ## Quick start
 

@@ -66,6 +66,8 @@ and after with `scripts/bench.py` (or `examples/m0.rs` + `scripts/eval_lines.py`
 rights to, and the numbers go into
 the pull request and `docs/HISTORY.md`. Do not commit audio you do not own.
 
-The GUI (`crates/lyricq-gui`, Tauri 2, plain HTML/JS/CSS frontend like MasterQ) is planned; see `docs/ROADMAP.md`.
+The GUI (`crates/lyricq-gui`, Tauri 2, plain HTML/JS/CSS frontend like MasterQ) keeps its logic in `src/ops.rs`
+(tested without Tauri); `src/lib.rs` only wires commands. On Linux, building the workspace needs WebKitGTK
+(`libwebkit2gtk-4.1-dev`, see `.github/workflows/ci.yml`).
 
 By contributing you agree that your contributions are dual licensed under MIT OR Apache-2.0.

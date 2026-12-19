@@ -14,6 +14,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
 | 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
 | 2026-12-19 | 0.1.0 (unreleased) | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
+| 2026-12-19 | 0.1.0 (unreleased) | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
 
 ## Architecture
 
@@ -29,6 +30,10 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
                      formats.rs   JSON, LRC, Enhanced LRC, SRT, VTT, CSV
                      models.rs    registry with pinned size + SHA-256, download, cache
 crates/lyricq-cli    main.rs      align, batch, convert, models
+crates/lyricq-gui    src/ops.rs   GUI operations without Tauri types (models + download, cached Engine, peaks,
+                                  load/save JSON, export); src/lib.rs wires them as Tauri commands
+                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); audio plays through the asset
+                                  protocol
 examples/m0.rs           one configuration on one song (debug env: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
                          LYRICQ_WHISPER_LOG)
 scripts/eval_lines.py    line-start accuracy of one timeline against a reference CSV (pairs lines by text)
@@ -109,6 +114,23 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
 
+### GUI editor decisions
+
+- **Logic in `ops.rs`, Tauri only in `lib.rs`**, as in MasterQ, so the operations are unit-tested without a window.
+- **Models stay loaded** in an `Engine` between runs (recognizer reloaded only when model or GPU changes); a missing
+  model is downloaded with progress instead of failing, since a GUI user cannot pass `--download`.
+- **Edits keep the aligner's confidence.** A line edited by hand is marked (✓) and leaves the review list for the
+  session, but the saved `confidence` stays what the aligner measured. An earlier draft set it to 1.0, which made the
+  aligner's own 1.0 lines look hand-checked.
+- **Words and syllables are remapped linearly** into the new line span when a line moves, so word-level exports stay
+  consistent without re-aligning.
+- **Lines stay in order.** A line moved past a neighbour pushes the neighbours (keeping their length, without marking
+  them as edited); a start typed past the end moves the whole line.
+- **Export never overwrites by default** and checks every target before writing any.
+- Tested with a mocked `window.__TAURI__` in Chromium (Playwright): tap, nudge, undo/redo, edge drag (100 px →
+  expected ms exactly), table edits, export arguments, save, light/dark screenshots. The real window has only been
+  launched, not driven: WKWebView cannot be automated here.
+
 ## M0 measurements (2026-12-19)
 
 Test song: *당신이라는 기적 (You Are Our Miracle)* (EmotionQ, owner's own production), 4:19, Korean + English, full mix
@@ -187,6 +209,13 @@ so nothing can be skipped with `fast`. On the vocal stem, the 6 of 33 gaps voice
 hallucinations ("Thank you.", "You're welcome.", "아"). Skipping them with `accurate`: same accuracy (83.0 / 91.4 /
 95.5 %), 197.5 → 190–195 s; that is within run-to-run noise (unchanged `fast` runs vary 157–167 s), so the gain is
 fewer hallucinated tokens, not speed. A 50 % threshold drops a sung gap in *Works On My Machine* (95.1 % within 1 s), hence 30 %.
+
+**Where the remaining misses are** (`accurate`, 83 of 488 lines beyond 0.3 s): 48 late, 35 early, mostly 0.3–0.5 s,
+i.e. just outside the threshold on both sides. ~70 % of them have confidence ≥0.85, so gating a correction on low
+confidence can win ~3 points at most (lines <0.7: 45 lines, ~14 misses). The gap before a line barely matters
+(16 % misses after <100 ms, 19–23 % after longer pauses). With `fast`, 74 % of lines with confidence <0.5 miss, but the
+full mix gives no usable voice onset. R1 is at a plateau with the whisper backend; the CTC backend (frame-level
+emissions) is the next real lever.
 
 Per song (final, `fast`, ≤0.3 s): 75.0, 75.0, 78.6, 89.5, 90.5, 86.0, 91.8, 65.4 %. Total time for the 8 songs: 167 s
 `fast` (was 118 s: the gap pass re-recognizes instrumental breaks too), 198 s `accurate`.

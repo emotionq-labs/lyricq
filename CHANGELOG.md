@@ -8,6 +8,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `lyricq-gui`: desktop editor (Tauri). Open a song (its lyrics are found by name) or a timeline JSON, align with
+  *Fast*/*Accurate* (models download on first use), then fix lines on a waveform with tap-sync, edge drag, nudge keys
+  and undo; save the JSON and export any format, CSV frame columns included.
 - `lyricq-core`: lyrics-to-audio alignment engine — audio decoding (WAV/FLAC/MP3/M4A/OGG), Whisper (whisper.cpp)
   recognizer with DTW token timestamps, semi-global character alignment of the transcript against the lyrics,
   outlier rejection, a second recognition pass for unmatched lines, hallucination (collapsed timestamp) filtering,

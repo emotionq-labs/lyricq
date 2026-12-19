@@ -1,6 +1,6 @@
 # LyricQ — project guidelines
 
-Open-source lyrics timeline extractor (Rust core · CLI · planned Tauri GUI). Sibling project of MasterQ; intended home
+Open-source lyrics timeline extractor (Rust core · CLI · Tauri GUI editor). Sibling project of MasterQ; intended home
 `emotionq-labs/lyricq`.
 
 ## Project documents in `docs/` — read before starting work

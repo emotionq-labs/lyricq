@@ -1,0 +1,133 @@
+//! LyricQ desktop editor (Tauri). The frontend in `ui/` is plain HTML/JS; alignment and file
+//! output happen in `lyricq-core` through the commands below.
+pub mod ops;
+
+use lyricq_core::Timeline;
+use ops::{AlignRequest, Capabilities, ExportRequest, Peaks, Progress};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+/// Models stay loaded between runs; one alignment at a time.
+#[derive(Default)]
+struct AppState {
+    engine: Arc<Mutex<ops::Engine>>,
+}
+
+#[derive(Serialize)]
+struct Source {
+    audio: PathBuf,
+    lyrics: Option<PathBuf>,
+    out_dir: PathBuf,
+    stem: String,
+}
+
+#[tauri::command]
+fn capabilities() -> Capabilities {
+    ops::capabilities()
+}
+
+/// Classify a dropped or opened file and find its companion lyrics and output folder.
+#[tauri::command]
+fn source(audio: PathBuf) -> Result<Source, String> {
+    if !ops::is_audio(&audio) {
+        return Err(format!("{} is not a supported audio file", audio.display()));
+    }
+    Ok(Source {
+        lyrics: ops::sibling_lyrics(&audio),
+        out_dir: ops::default_out_dir(&audio),
+        stem: ops::stem_of(&audio),
+        audio,
+    })
+}
+
+#[tauri::command]
+fn kind(path: PathBuf) -> &'static str {
+    if ops::is_audio(&path) {
+        "audio"
+    } else if ops::is_lyrics(&path) {
+        "lyrics"
+    } else if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        "timeline"
+    } else {
+        "other"
+    }
+}
+
+#[tauri::command]
+async fn peaks(path: PathBuf, buckets: usize) -> Result<Peaks, String> {
+    tauri::async_runtime::spawn_blocking(move || ops::peaks(&path, buckets))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn align(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: AlignRequest,
+) -> Result<Timeline, String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut engine = engine
+            .try_lock()
+            .map_err(|_| "an alignment is already running".to_string())?;
+        let report: ops::Report = Arc::new(move |p: Progress| {
+            let _ = app.emit("align://progress", p);
+        });
+        engine.align(&req, report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The audio a timeline JSON was made from: the JSON's folder, then its parent (the CLI writes to
+/// `lyrics/` next to the audio).
+#[tauri::command]
+fn locate_audio(json: PathBuf, file: String) -> Option<PathBuf> {
+    let name = std::path::Path::new(&file).file_name()?;
+    let dir = json.parent()?;
+    [Some(dir), dir.parent()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+#[tauri::command]
+fn load_timeline(path: PathBuf) -> Result<Timeline, String> {
+    ops::load_timeline(&path)
+}
+
+#[tauri::command]
+fn save_timeline(path: PathBuf, timeline: Timeline) -> Result<(), String> {
+    ops::save_timeline(&path, &timeline)
+}
+
+#[tauri::command]
+fn export(req: ExportRequest) -> Result<Vec<PathBuf>, String> {
+    ops::export(req)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            capabilities,
+            source,
+            kind,
+            peaks,
+            align,
+            locate_audio,
+            load_timeline,
+            save_timeline,
+            export
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running LyricQ");
+}

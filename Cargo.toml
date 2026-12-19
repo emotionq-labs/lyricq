@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lyricq-core", "crates/lyricq-cli"]
+members = ["crates/lyricq-core", "crates/lyricq-cli", "crates/lyricq-gui"]
 
 [workspace.package]
 version = "0.1.0"
