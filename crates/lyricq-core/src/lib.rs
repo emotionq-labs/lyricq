@@ -17,6 +17,7 @@
 //!     Path::new("song.wav"),
 //!     &lyrics,
 //!     &mut rec,
+//!     None,
 //!     &Default::default(),
 //!     pipeline::no_progress(),
 //! )?;
@@ -33,6 +34,8 @@ pub mod formats;
 pub mod lyrics;
 pub mod models;
 pub mod pipeline;
+#[cfg(feature = "separate")]
+pub mod separate;
 pub mod text;
 pub mod timeline;
 

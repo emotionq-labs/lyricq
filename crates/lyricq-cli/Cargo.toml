@@ -18,6 +18,7 @@ name = "lyricq"
 path = "src/main.rs"
 
 [features]
-default = ["whisper"]
+default = ["whisper", "separate"]
 whisper = ["lyricq-core/whisper"]
+separate = ["lyricq-core/separate"]
 metal = ["lyricq-core/metal"]

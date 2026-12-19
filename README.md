@@ -12,8 +12,8 @@ macOS, Windows and Linux.
   mix languages.
 - **CLI now, GUI next**: the GUI editor is on the [roadmap](docs/ROADMAP.md); both share `lyricq-core`.
 
-> Status: `0.1.0` (unreleased). CLI MVP. Measured on one Korean/English song: line starts within 0.5 s for 96 % of
-> lines, within 1 s for all lines (see [docs/HISTORY.md](docs/HISTORY.md)).
+> Status: `0.1.0` (unreleased). CLI MVP with vocal separation. Measured on one Korean/English song: line starts within
+> 0.3 s for 75–89 % and within 0.5 s for 92–98 % of lines, depending on the model (see [docs/HISTORY.md](docs/HISTORY.md)).
 
 ## Install
 
@@ -31,7 +31,7 @@ Prebuilt binaries and installers will be published with the first release.
 ## Quick start
 
 ```bash
-lyricq models download small                       # once: 190 MB, SHA-256 verified
+lyricq models download small mdx-vocals            # once: 190 MB + 30 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -47,7 +47,7 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically.
 | `align <AUDIO> -l <LYRICS>` | Align one song |
 | `batch <DIR>` | Align every audio file in a folder with the lyrics file of the same name (`.txt` preferred, then `.md`, then `.lrc`) |
 | `convert <JSON> -f <FORMATS>` | Re-render a saved JSON timeline (optionally `--level`, `--offset`) |
-| `models list \| download \| remove \| path` | Manage recognition models |
+| `models list \| download \| remove \| path` | Manage recognition and separation models |
 
 ### Main options (`align`, `batch`)
 
@@ -58,7 +58,8 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically.
 | `-f, --format` | `lrc` | Comma-separated: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | `lyrics/` next to the audio | Output folder. Source files are never modified |
 | `--preset` | `fast` | `fast` = `small` model, `accurate` = `large-v3-turbo` |
-| `--model` | — | Any model from `lyricq models list` (overrides `--preset`) |
+| `--model` | — | Any recognition model from `lyricq models list` (overrides `--preset`) |
+| `--no-separate` | off | Skip vocal separation and recognize the full mix (faster, usually less accurate) |
 | `--parts` | off | Keep singer labels and backing vocals (see below) |
 | `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` to CSV |
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
@@ -112,10 +113,11 @@ that directory. Model licenses: [MODELS.md](MODELS.md).
 
 ## How it works
 
-Decode → 16 kHz mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
+Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `--no-separate` skips it) → 16 kHz
+mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
-→ interpolation inside voiced regions → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+→ interpolation inside voiced regions, line starts snapped to voice onsets on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Contributing and license
 

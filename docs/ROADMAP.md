@@ -2,19 +2,20 @@
 
 **English** · [한국어](ROADMAP.ko.md)
 
-State as of **2026-12-19** (unreleased `0.1.0`: M0 + M1 CLI MVP). Read [HISTORY.md](HISTORY.md) first for what exists
+State as of **2026-12-19** (unreleased `0.1.0`: M0 + M1 CLI MVP + vocal separation). Read [HISTORY.md](HISTORY.md) first for what exists
 and why. Within each group, higher items come first; no item promises a version. Finishing an item means moving it
 into `HISTORY.md` and deleting it here, in the same pull request.
 
 ## 1. Accuracy (M2)
 
-### R1. Vocal separation
-- **Why:** the accompaniment is the main remaining error source; M0 line accuracy without it is 75 % within 0.3 s
-  (target ≥95 %). VAD-based interpolation and word-end trimming also only work on vocals.
-- **How:** UVR MDX-Net vocal model (ONNX) through `ort`, on by default, `--no-separate` to disable. Confirm the license in
-  `TRvlvr/model_repo` before adding it to `models.rs` and `MODELS.md`; compare 2–3 MDX vocal models; verify `ort`
-  linking on macOS, Windows and Linux. Run the recognizer and the VAD on the vocal stem.
-- **Done when:** the M0 song improves at ≤0.3 s, total time stays under the performance target, numbers in `HISTORY.md`.
+### R1. Line starts inside continuous singing
+- **Why:** vocal separation is in (see `HISTORY.md`), but the best configuration reaches 88.5 % within 0.3 s (target
+  ≥95 %). What is left: a systematic +0.3–0.4 s lag on lines sung without a pause before them, and rare DTW onsets that
+  land seconds early after a long held note.
+- **How:** onset detection that works inside singing on the vocal stem (spectral flux or pitch change near the
+  recognized start, not raw energy — energy rises were tried and failed); reject a word start that is far from its
+  word's other tokens; try a stronger separation model only if its license is confirmed (UVR models: ask the authors).
+- **Done when:** ≥95 % within 0.3 s on the reference songs with the default preset, numbers in `HISTORY.md`.
 
 ### R2. Word and syllable precision
 - Acoustic syllable split (energy/pitch change points) instead of character-weight split; better last-word-of-line ends.
@@ -24,7 +25,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 ### R3. Benchmark set and harness
 - More reference songs (Korean, Japanese, English; rights confirmed), a `lyricq-bench` harness replacing
   `examples/m0.rs` + `scripts/eval_lines.py`, JamendoLyrics MultiLang once its license is confirmed, results in
-  `docs/BENCHMARK.md` (+ `.ko.md`). Re-check the −400 ms DTW correction on the larger set.
+  `docs/BENCHMARK.md` (+ `.ko.md`). Re-check the −400 ms DTW correction and the separation default on the larger set.
 - Short CC-licensed regression clips in CI (needs a tiny model download in CI or a cached model).
 
 ## 2. GUI (M3)

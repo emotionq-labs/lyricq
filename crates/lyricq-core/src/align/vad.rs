@@ -103,6 +103,26 @@ impl Vad {
         b
     }
 
+    /// Latest voice onset (an unvoiced frame followed by a voiced one) inside `[from, to]`.
+    pub fn last_onset(&self, from: u64, to: u64) -> Option<u64> {
+        let (fa, fb) = (
+            Self::frame(from).max(1),
+            (Self::frame(to) + 1).min(self.voiced.len()),
+        );
+        (fa..fb)
+            .rev()
+            .find(|&f| self.voiced[f] && !self.voiced[f - 1])
+            .map(|f| f as u64 * FRAME_MS)
+    }
+
+    /// Start of the first voiced frame inside `[from, to)`, if any.
+    pub fn first_voiced(&self, from: u64, to: u64) -> Option<u64> {
+        let (fa, fb) = (Self::frame(from), Self::frame(to).min(self.voiced.len()));
+        (fa..fb)
+            .find(|&f| self.voiced[f])
+            .map(|f| (f as u64 * FRAME_MS).max(from))
+    }
+
     /// Start of the first unvoiced run of at least `min_ms` inside `[from, to)`, if any.
     pub fn silence_start(&self, from: u64, to: u64, min_ms: u64) -> Option<u64> {
         let need = (min_ms / FRAME_MS).max(1) as usize;
@@ -127,6 +147,19 @@ impl Vad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_voiced_frame() {
+        let mut samples = vec![0.0f32; 16_000];
+        samples.extend((0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5));
+        let vad = Vad::detect(&samples, 16_000);
+        let t = vad.first_voiced(0, 2_000).unwrap();
+        assert!((980..=1_020).contains(&t), "{t}");
+        assert_eq!(vad.first_voiced(0, 900), None);
+        let o = vad.last_onset(0, 3_000).unwrap();
+        assert!((980..=1_020).contains(&o), "{o}");
+        assert_eq!(vad.last_onset(1_200, 3_000), None);
+    }
 
     fn tone_with_gap() -> Vec<f32> {
         // 1 s tone, 1 s silence, 1 s tone at 16 kHz.

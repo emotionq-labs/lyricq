@@ -13,9 +13,11 @@ LyricQ 코드는 `MIT OR Apache-2.0`입니다. 모델은 따로 내려받으며 
 | `medium` | `ggml-medium-q5_0.bin` | 539 MB | MIT | 위와 같음 |
 | `large-v3-turbo` (프리셋 `accurate`) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | MIT | 위와 같음 |
 | `large-v3-turbo-f16` | `ggml-large-v3-turbo.bin` | 1625 MB | MIT | 위와 같음 |
+| `mdx-vocals` (보컬 분리, 기본) | `kuielab-mdx-net-vocals.onnx` | 30 MB | MIT | [kuielab/mdx-net-submission](https://github.com/kuielab/mdx-net-submission) (`onnx/vocals.onnx`, `leaderboard_B` 브랜치, 커밋 `18014d7` 고정), KUIELab MDX-Net(김민석·최우성·정재화·정순영) |
 
 크기와 SHA-256은 `crates/lyricq-core/src/models.rs`에 고정되어 있고, 내려받을 때마다 검증합니다.
 
 기본으로 쓰지 않는 것:
 - **Meta MMS 강제 정렬 모델** — CC-BY-NC 4.0(비상업).
-- **보컬 분리 모델**(예정, UVR MDX-Net) — 원 저장소(`TRvlvr/model_repo`)에서 라이선스를 확인한 뒤에 추가합니다.
+- **UVR 커뮤니티 분리 모델**(`TRvlvr/model_repo`, 예: Kim Vocal, MDX23C, RoFormer) — 저장소에 라이선스가 없고,
+  Ultimate Vocal Remover는 모델마다 만든 사람이 정한 라이선스를 따른다고 밝힙니다. 모델별 라이선스를 확인하기 전에는 추가하지 않습니다.

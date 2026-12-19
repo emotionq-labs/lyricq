@@ -20,3 +20,6 @@ project uses [Semantic Versioning](https://semver.org/).
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`; presets `fast` (`small`) and
   `accurate` (`large-v3-turbo`); SHA-256-verified model downloads; exit codes for scripting and CI.
 - Runs on the CPU by default; `--gpu` opts into the GPU (Metal) in builds with `--features metal`.
+- Vocal separation before recognition, on by default: KUIELab MDX-Net vocals model (`mdx-vocals`, MIT, 30 MB) run in
+  pure Rust by tract on all cores; `--no-separate` skips it. On the vocal stem, line starts snap to voice onsets.
+- Recognition skips leading silence in each window, and the second pass keeps the confidence-weighted best result.

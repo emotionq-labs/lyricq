@@ -12,11 +12,13 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 |---|---|---|
 | 2026-12-19 | — | Plan written and confirmed (`docs/PLAN*.md`) |
 | 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
+| 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, on by default; onset snapping |
 
 ## Architecture
 
 ```
-crates/lyricq-core   audio.rs     decode (symphonia) → mono → 16 kHz (rubato)
+crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → resample (rubato)
+                     separate.rs  vocal separation: STFT → MDX-Net ONNX (tract) → iSTFT, parallel chunks
                      lyrics.rs    .txt / .lrc / .md → Lyrics (sections, stanzas, --parts singer/backing)
                      text.rs      word/syllable split, normalization (NFKC, jamo, kana folding), language guess
                      align/       Recognizer trait, whisper.rs (whisper-rs + DTW), match_words, outlier rejection,
@@ -31,7 +33,9 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 
 ### Alignment pipeline (v1 `whisper` backend)
 
-1. Decode and resample to 16 kHz mono.
+1. Decode. Unless `--no-separate`: resample to 44.1 kHz stereo and separate the vocals (below). Mix down to mono and
+   resample to 16 kHz.
+   Every recognition window starts at its first voiced frame minus 1 s (energy VAD).
 2. Whisper (greedy, temperature 0) with DTW token timestamps; the opening lyrics (≤100 CJK / 350 Latin characters) are
    the initial prompt. Token onset = `t_dtw` − 400 ms (see measurements).
 3. Drop runs of ≥4 tokens sharing one onset (hallucination, see pitfalls).
@@ -41,11 +45,23 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 5. Per word keep the largest cluster of matched characters (onsets ≤1 s apart); drop words of ≥3 characters with <40 %
    matched; drop a line's outermost matched word when it is far from the rest of the line.
 6. Second pass: for runs of lines with confidence <0.5, re-recognize only the audio between the surrounding anchors,
-   first with those lines as prompt, then without a prompt if needed; keep the result if more words match.
+   first with those lines as prompt, then without a prompt if needed; keep a result when its confidence-weighted
+   coverage (Σ confidence × characters) is higher.
 7. Interpolate unmatched words between anchors by character weight inside voiced frames (energy VAD); a run in a long gap
    hugs the next line if it starts a line, else trails the previous one.
 8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato), add
    a 300 ms tail to line ends.
+9. Vocal stem only: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
+   of its recognized start.
+
+### Vocal separation
+
+Reimplements the MDX part of the reference inference in `kuielab/mdx-net-submission` (`predict_blend.py`, branch
+`leaderboard_B`) without Python: 44.1 kHz stereo, chunks of 261 120 samples advancing by 254 976 (3 072 trimmed per
+edge), STFT with a periodic Hann window, n_fft 6 144, hop 1 024, `center=True` reflect padding, 256 frames, lowest
+2 048 bins as input `[1, 4, 2048, 256]` (L re, L im, R re, R im). The output spectrogram is zero-padded to 3 073 bins
+and inverted with window-square normalization. Chunks run on all cores (one tract plan shared by scoped threads):
+4:19 song in ~6 s on an M5 Pro. The demucs blend of the original submission is not used.
 
 ## Decisions
 
@@ -66,6 +82,15 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 - **CPU by default, GPU opt-in** (owner's decision, 2026-12-19): `--gpu` uses Metal only in builds with
   `--features metal`; without GPU support it warns and stays on the CPU. CPU is fast enough for the performance target
   (11 s for a 4:19 song) and behaves the same on every machine.
+- **Vocal separation model: KUIELab MDX-Net vocals** (`kuielab/mdx-net-submission`, MIT; the weights live in that
+  repository). The UVR community models are stronger, but `TRvlvr/model_repo` has no license and UVR states that every
+  model keeps its own license, so none of them can be a default (MODELS.md).
+- **tract instead of onnxruntime (`ort`)**: pure Rust, no native library to ship or link per platform, CPU only.
+  Speed is acceptable once chunks run in parallel. Revisit if a heavier model needs a GPU.
+- **Separation on by default** (plan decision): it lifted ±0.3 s on most configurations and stopped the
+  `large-v3-turbo` collapse on CPU (table below). `--no-separate` skips it; it costs ~6 s per 4-minute song.
+- **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
+  mistaken for the voice.
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
 
@@ -92,6 +117,28 @@ Conclusions:
 - DTW onsets lag sung onsets consistently (~+0.45 s); t0 onsets are unbiased but noisy. The −400 ms correction is
   deliberately conservative and is based on one song — re-check it when more reference songs exist.
 
+## Vocal separation measurements (2026-12-19)
+
+Same song and reference. Line start ≤0.3 s / ≤0.5 s / ≤1 s; time for the whole run.
+
+| Model | Device | Full mix | Separated + onset snapping |
+|---|---|---|---|
+| `small` | CPU | 75.0 / 94.2 / 100 %, MAE 0.19 s, 11 s | 75.0 / 92.3 / 98.1 %, MAE 0.23 s, 16 s |
+| `small` | GPU (Metal) | 75.0 / 96.2 / 100 %, 3.7 s | 82.7 / 94.2 / 98.1 %, MAE 0.21 s, 9.6 s |
+| `large-v3-turbo` | CPU | 50.0 / 55.8 / 63.5 % (repetition loop), 58 s | **88.5 / 98.1 / 98.1 %, MAE 0.19 s**, 46 s |
+| `large-v3-turbo` | GPU (Metal) | 78.8 / 88.5 / 94.2 %, 17 s | 82.7 / 96.2 / 98.1 %, MAE 0.17 s, 20 s |
+
+Steps on the way (`small`, CPU, separated): no fixes 75.0 / 90.4 / 96.2 % (two lines 3–6 s off) → leading-silence
+skip + score-based retry 65.4 / 90.4 / 98.1 % → + onset snapping 75.0 / 92.3 / 98.1 %.
+
+Conclusions:
+- Separation helps most where the mix confuses the recognizer; with `small` on this song it is neutral overall.
+- The remaining ±1 s miss with `small` is a DTW failure: after the long held "이야" at 190 s, the token " You" gets an
+  onset 3 s early, inside the reverb tail, so the VAD cannot catch it.
+- Onset snapping fixed 10 lines that follow a pause (errors +0.3–0.6 s → ≤0.14 s). Lines inside continuous singing
+  keep the systematic +0.3–0.4 s lag.
+- Line-level target (≥95 % within 0.3 s) is still not met; best is 88.5 %.
+
 ## Pitfalls
 
 - **Whisper repetition loops.** With the lyrics prompt, `large-v3-turbo` replayed "You're my hero, my only one who's in
@@ -102,6 +149,16 @@ Conclusions:
   12 s later; the word then starts in the intro. Fixed by keeping the largest character cluster per word.
 - **Word ends are less reliable than starts.** DTW gives onsets; ends come from the next onset or whisper `t1`.
   Legato gap closing helps inside a line; the last word of a line can be too short.
+- **Whisper gives up on windows that open with long silence.** Separated vocals are silent for the first 15 s of the
+  test song; whisper returned one token for the whole first 30 s window and nothing on retries. Recognition windows now
+  start 1 s before the first voiced frame.
+- **More matches is not better.** The prompt-less retry transcribed "Hero, hero" as "히로 히로" and matched more words
+  elsewhere, replacing the correct prompt-based matches. The retry is now chosen by confidence-weighted coverage.
+- **Local energy rises are not voice onsets.** Snapping line starts to the biggest energy rise within 0.6–1 s
+  made every configuration worse (±0.3 s 65 % → 40–50 %): syllables of the previous words rise too. Only onsets after
+  real silence (VAD) are used.
+- **CPU and GPU runs differ.** Whisper results are deterministic per device but not across devices; `large-v3-turbo`
+  on the full mix looped on CPU and not on Metal. Compare configurations on the same device.
 - **Local release builds** may print `stripping debug info with rust-objcopy failed` when the rustup toolchain is
   incomplete; harmless for the binary.
 - **Never write into the user's music folders while testing**: point `-o` at a scratch directory (the default output

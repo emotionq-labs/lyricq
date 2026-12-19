@@ -13,10 +13,12 @@ license allows commercial use are on the default list; a model is added only aft
 | `medium` | `ggml-medium-q5_0.bin` | 539 MB | MIT | same |
 | `large-v3-turbo` (preset `accurate`) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | MIT | same |
 | `large-v3-turbo-f16` | `ggml-large-v3-turbo.bin` | 1625 MB | MIT | same |
+| `mdx-vocals` (vocal separation, default) | `kuielab-mdx-net-vocals.onnx` | 30 MB | MIT | [kuielab/mdx-net-submission](https://github.com/kuielab/mdx-net-submission) (`onnx/vocals.onnx`, branch `leaderboard_B`, pinned commit `18014d7`), KUIELab MDX-Net by Minseok Kim, Woosung Choi, Jaehwa Chung and Soonyoung Jung |
 
 Sizes and SHA-256 hashes are pinned in `crates/lyricq-core/src/models.rs` and checked after every download.
 
 Not used by default:
 - **Meta MMS forced-alignment model** — CC-BY-NC 4.0 (non-commercial).
-- **Vocal separation models** (planned, UVR MDX-Net) — the license must be confirmed in the upstream repository
-  (`TRvlvr/model_repo`) before one is added.
+- **UVR community separation models** (`TRvlvr/model_repo`, e.g. Kim Vocal, MDX23C, RoFormer) — the repository has no
+  license and Ultimate Vocal Remover states that every model keeps its own license, set by its authors. None is added
+  until a model's license is confirmed.

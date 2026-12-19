@@ -156,6 +156,9 @@ struct AlignArgs {
     /// Do not pass the lyrics to the recognizer as a prompt.
     #[arg(long)]
     no_prompt: bool,
+    /// Skip vocal separation: recognize the full mix (faster; usually less accurate).
+    #[arg(long)]
+    no_separate: bool,
     /// Use the GPU (Metal on macOS) if this build supports it. The default is the CPU.
     #[arg(long)]
     gpu: bool,
@@ -299,6 +302,7 @@ fn progress_printer(enabled: bool, label: String) -> StageProgress {
         }
         let name = match stage {
             Stage::Decode => "decoding",
+            Stage::Separate => "separating vocals",
             Stage::Recognize => "recognizing",
             Stage::Align => "aligning",
         };
@@ -351,18 +355,42 @@ fn load_recognizer(args: &AlignArgs) -> Result<lyricq_core::align::whisper::Whis
             .to_string(),
     };
     let info = models::find_or_err(&name)?;
-    let path = match models::installed_path(info) {
-        Ok(p) => p,
-        Err(lyricq_core::Error::ModelMissing(_)) if args.download => {
-            download_with_progress(info, args.quiet)?
-        }
-        Err(e) => return Err(e.into()),
-    };
+    if info.kind != models::ModelKind::Whisper {
+        bail!("`{}` is not a recognition model", info.name);
+    }
+    let path = model_path(info, args)?;
     Ok(lyricq_core::align::whisper::WhisperRecognizer::load(
         &path,
         info.name,
         use_gpu(args.gpu, args.quiet),
     )?)
+}
+
+/// Installed path of `info`, downloading it first when `--download` is given.
+fn model_path(info: &models::ModelInfo, args: &AlignArgs) -> Result<PathBuf> {
+    match models::installed_path(info) {
+        Ok(p) => Ok(p),
+        Err(lyricq_core::Error::ModelMissing(_)) if args.download => {
+            download_with_progress(info, args.quiet)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The vocal separator, unless `--no-separate` is given or this build has no separation.
+#[cfg(feature = "separate")]
+fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+    if args.no_separate {
+        return Ok(None);
+    }
+    let info = models::find_or_err(models::SEPARATION_MODEL)?;
+    let sep = lyricq_core::separate::Separator::load(&model_path(info, args)?)?;
+    Ok(Some(Box::new(sep)))
+}
+
+#[cfg(not(feature = "separate"))]
+fn load_separator(_args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+    Ok(None)
 }
 
 /// True when this binary was built with GPU support (`--features metal`).
@@ -396,6 +424,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
         level,
         prompt: !args.no_prompt,
         offset_ms: args.offset,
+        vocals_only: false,
     };
     let out_dir = |audio: &Path| {
         args.out
@@ -420,6 +449,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
         }
     }
 
+    let separator = load_separator(args)?;
     let mut rec = load_recognizer(args)?;
     let mut summaries = Vec::new();
     let mut failures = 0usize;
@@ -437,6 +467,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                 audio,
                 &lyrics,
                 &mut rec,
+                separator.as_deref(),
                 &aopts,
                 progress_printer(!args.quiet, label.clone()),
             )?;
@@ -486,10 +517,11 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                     "lyrics": lyrics_path,
                     "outputs": written,
                     "lines": tl.lines.len(),
-                    "mean_confidence": (mean * 100.0).round() / 100.0,
+                    "mean_confidence": (f64::from(mean) * 100.0).round() / 100.0,
                     "review_lines": review.iter().map(|(i, _)| i + 1).collect::<Vec<_>>(),
                     "language": tl.language,
                     "model": tl.engine.model,
+                    "separation": tl.engine.separation,
                     "elapsed_s": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
                 }));
             }

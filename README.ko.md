@@ -10,8 +10,8 @@
 - **다국어**: 한국어, 영어, 일본어, 중국어 등 Whisper가 아는 언어와, 여러 언어가 섞인 곡을 지원합니다.
 - **지금은 CLI, 다음은 GUI**: GUI 편집기는 [로드맵](docs/ROADMAP.ko.md)에 있고, 둘 다 `lyricq-core`를 공유합니다.
 
-> 상태: `0.1.0`(미출시). CLI MVP입니다. 한국어·영어 혼용 곡 1곡 실측에서 줄 시작 시각이 96%의 줄에서 0.5초 안,
-> 모든 줄에서 1초 안에 들어왔습니다([docs/HISTORY.ko.md](docs/HISTORY.ko.md) 참고).
+> 상태: `0.1.0`(미출시). 보컬 분리를 포함한 CLI MVP입니다. 한국어·영어 혼용 곡 1곡 실측에서 모델에 따라 줄 시작 시각이
+> 75–89%의 줄에서 0.3초 안, 92–98%의 줄에서 0.5초 안에 들어왔습니다([docs/HISTORY.ko.md](docs/HISTORY.ko.md) 참고).
 
 ## 설치
 
@@ -29,7 +29,7 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: Apple GPU 지
 ## 빠른 시작
 
 ```bash
-lyricq models download small                       # 처음 한 번: 190 MB, SHA-256 검증
+lyricq models download small mdx-vocals            # 처음 한 번: 190 MB + 30 MB, SHA-256 검증
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -45,7 +45,7 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `align <AUDIO> -l <LYRICS>` | 한 곡 정렬 |
 | `batch <DIR>` | 폴더 안의 모든 음원을 같은 이름의 가사 파일과 정렬(`.txt` 우선, 그다음 `.md`, `.lrc`) |
 | `convert <JSON> -f <FORMATS>` | 저장된 JSON 타임라인을 다른 포맷으로 다시 출력(`--level`, `--offset` 선택) |
-| `models list \| download \| remove \| path` | 인식 모델 관리 |
+| `models list \| download \| remove \| path` | 인식·분리 모델 관리 |
 
 ### 주요 옵션 (`align`, `batch`)
 
@@ -56,7 +56,8 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `-f, --format` | `lrc` | 쉼표로 구분: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | 음원 옆 `lyrics/` | 출력 폴더. 원본 파일은 절대 바꾸지 않음 |
 | `--preset` | `fast` | `fast` = `small` 모델, `accurate` = `large-v3-turbo` |
-| `--model` | — | `lyricq models list`의 모델 직접 지정(`--preset`보다 우선) |
+| `--model` | — | `lyricq models list`의 인식 모델 직접 지정(`--preset`보다 우선) |
+| `--no-separate` | 끔 | 보컬 분리를 건너뛰고 믹스 전체를 인식(빠르지만 대개 덜 정확) |
 | `--parts` | 끔 | 가수 표기와 백킹 보컬 유지(아래 참고) |
 | `--frames` / `--fps` | 끔 / `30` | CSV에 `start_frame,end_frame` 추가 |
 | `--offset` | `0` | 전체 시각 이동(ms, 음수 = 앞으로) |
@@ -106,9 +107,10 @@ start_time,end_time,start_frame,end_frame,lyrics
 
 ## 동작 방식
 
-디코딩 → 16 kHz mono → 가사를 프롬프트로 준 Whisper(whisper.cpp) 인식과 DTW 토큰 타임스탬프 → 정규화한 인식 결과와
+디코딩 → 보컬 분리(KUIELab MDX-Net, ONNX, tract로 순수 Rust 실행, `--no-separate`로 건너뜀) → 16 kHz mono →
+가사를 프롬프트로 준 Whisper(whisper.cpp) 인식과 DTW 토큰 타임스탬프 → 정규화한 인식 결과와
 정규화한 가사(한글은 자모로 분해, 가타카나는 히라가나로)를 글자 단위로 semi-global 정렬 → 동떨어진 매칭 제거와,
-매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간 → JSON → 다른 포맷.
+매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간, 보컬 트랙에서는 줄 시작을 목소리 시작점에 맞춤 → JSON → 다른 포맷.
 자세한 내용과 실측 결과: [docs/HISTORY.ko.md](docs/HISTORY.ko.md).
 
 ## 기여와 라이선스
