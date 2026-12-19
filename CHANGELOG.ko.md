@@ -17,3 +17,4 @@
 - 정렬 수준 `line`, `word`, `syllable`(한국어 음절, 일본어 모라).
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`. 프리셋 `fast`(`small`)와
   `accurate`(`large-v3-turbo`), SHA-256 검증 모델 다운로드, 스크립트·CI용 종료 코드.
+- 기본은 CPU로 실행하고, `--features metal`로 빌드한 경우 `--gpu`로 GPU(Metal)를 선택.

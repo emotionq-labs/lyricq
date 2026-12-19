@@ -156,9 +156,9 @@ struct AlignArgs {
     /// Do not pass the lyrics to the recognizer as a prompt.
     #[arg(long)]
     no_prompt: bool,
-    /// Run on the CPU even when a GPU build is available.
+    /// Use the GPU (Metal on macOS) if this build supports it. The default is the CPU.
     #[arg(long)]
-    cpu: bool,
+    gpu: bool,
     /// Overwrite existing output files.
     #[arg(long)]
     overwrite: bool,
@@ -359,8 +359,23 @@ fn load_recognizer(args: &AlignArgs) -> Result<lyricq_core::align::whisper::Whis
         Err(e) => return Err(e.into()),
     };
     Ok(lyricq_core::align::whisper::WhisperRecognizer::load(
-        &path, info.name, !args.cpu,
+        &path,
+        info.name,
+        use_gpu(args.gpu, args.quiet),
     )?)
+}
+
+/// True when this binary was built with GPU support (`--features metal`).
+const GPU_BUILD: bool = cfg!(feature = "metal");
+
+/// Whether to run on the GPU: only when asked for and compiled in. Warns when it is not available.
+fn use_gpu(requested: bool, quiet: bool) -> bool {
+    if requested && !GPU_BUILD && !quiet {
+        eprintln!(
+            "warning: this build has no GPU support (build with --features metal); using the CPU"
+        );
+    }
+    requested && GPU_BUILD
 }
 
 #[cfg(not(feature = "whisper"))]

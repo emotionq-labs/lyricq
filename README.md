@@ -20,9 +20,11 @@ macOS, Windows and Linux.
 Build from source (Rust stable, CMake and a C/C++ toolchain, needed to build whisper.cpp):
 
 ```bash
-cargo install --path crates/lyricq-cli                    # CPU
-cargo install --path crates/lyricq-cli --features metal   # macOS, Apple GPU
+cargo install --path crates/lyricq-cli                    # CPU only
+cargo install --path crates/lyricq-cli --features metal   # macOS: adds Apple GPU support
 ```
+
+LyricQ always runs on the CPU unless you pass `--gpu` (which needs a build with GPU support).
 
 Prebuilt binaries and installers will be published with the first release.
 
@@ -62,6 +64,7 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically.
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
 | `--fail-under` | — | Exit with code 5 when mean confidence is below this (CI) |
 | `--review-below` | `0.6` | Lines below this confidence are listed for review |
+| `--gpu` | off | Use the GPU (Metal on macOS) in builds with GPU support; the default is the CPU |
 | `--json` | off | Machine-readable summary on stdout |
 
 ## Lyrics input

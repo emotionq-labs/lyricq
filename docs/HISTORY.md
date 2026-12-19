@@ -63,6 +63,9 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 - **TLS for downloads uses rustls + ring**, not aws-lc: keeps the default build free of a second C/CMake dependency.
   `ring::default_provider` is deprecated in rustls 0.23.48 only for lacking post-quantum key exchange, which model
   downloads do not need.
+- **CPU by default, GPU opt-in** (owner's decision, 2026-12-19): `--gpu` uses Metal only in builds with
+  `--features metal`; without GPU support it warns and stays on the CPU. CPU is fast enough for the performance target
+  (11 s for a 4:19 song) and behaves the same on every machine.
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
 

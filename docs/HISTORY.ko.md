@@ -59,6 +59,8 @@ examples/m0.rs, scripts/eval_lines.py   측정 도구
   `fast` = `small`(q5_1, 190 MB), `accurate` = `large-v3-turbo`(q5_0, 574 MB).
 - **다운로드 TLS는 rustls + ring**(aws-lc 아님): 기본 빌드에 두 번째 C/CMake 의존성을 넣지 않기 위함. rustls 0.23.48에서
   `ring::default_provider`가 deprecated된 이유는 양자 내성 키 교환 미지원뿐이고, 모델 다운로드에는 필요 없음.
+- **기본은 CPU, GPU는 선택**(소유자 결정, 2026-12-19): `--gpu`는 `--features metal`로 빌드한 경우에만 Metal을 쓰고,
+  GPU 지원이 없으면 경고 후 CPU로 실행. CPU로도 성능 목표를 넉넉히 맞추고(4분 19초 곡 11초) 어느 기기에서나 같은 방식으로 동작.
 - **Whisper 창마다 `no_context` 켬**(테스트 곡에서는 차이 없음. 원리상 환각 텍스트가 다음 창으로 이어지는 것을 줄임).
 
 ## M0 측정 (2026-12-19)

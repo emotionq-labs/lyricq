@@ -46,7 +46,8 @@ fn dtw_preset(model_name: &str) -> Option<DtwModelPreset> {
 
 impl WhisperRecognizer {
     /// Load a ggml model. `model_name` selects the DTW preset (unknown names disable DTW and fall
-    /// back to whisper's own token timestamps).
+    /// back to whisper's own token timestamps). `use_gpu` only has an effect in GPU builds
+    /// (`metal` feature); otherwise the CPU is used.
     pub fn load(path: &Path, model_name: &str, use_gpu: bool) -> Result<Self> {
         whisper_rs::install_logging_hooks();
         let dtw_parameters = match dtw_preset(model_name) {

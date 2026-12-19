@@ -19,3 +19,4 @@ project uses [Semantic Versioning](https://semver.org/).
 - Alignment levels `line`, `word`, `syllable` (Korean syllables, Japanese morae).
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`; presets `fast` (`small`) and
   `accurate` (`large-v3-turbo`); SHA-256-verified model downloads; exit codes for scripting and CI.
+- Runs on the CPU by default; `--gpu` opts into the GPU (Metal) in builds with `--features metal`.

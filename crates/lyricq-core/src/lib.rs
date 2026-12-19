@@ -11,7 +11,7 @@
 //! use std::path::Path;
 //!
 //! let model = models::find_or_err("small")?;
-//! let mut rec = WhisperRecognizer::load(&models::installed_path(model)?, model.name, true)?;
+//! let mut rec = WhisperRecognizer::load(&models::installed_path(model)?, model.name, false)?;
 //! let lyrics = lyrics::read(Path::new("song.txt"), Default::default())?;
 //! let tl = pipeline::align_file(
 //!     Path::new("song.wav"),

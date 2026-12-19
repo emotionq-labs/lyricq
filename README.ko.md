@@ -18,9 +18,11 @@
 소스에서 빌드합니다(whisper.cpp 빌드를 위해 Rust stable, CMake, C/C++ 툴체인이 필요합니다).
 
 ```bash
-cargo install --path crates/lyricq-cli                    # CPU
-cargo install --path crates/lyricq-cli --features metal   # macOS, Apple GPU
+cargo install --path crates/lyricq-cli                    # CPU만
+cargo install --path crates/lyricq-cli --features metal   # macOS: Apple GPU 지원 추가
 ```
+
+`--gpu`를 주지 않으면 항상 CPU로 실행합니다(`--gpu`는 GPU 지원을 넣어 빌드한 경우에만 동작).
 
 미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다.
 
@@ -60,6 +62,7 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `--offset` | `0` | 전체 시각 이동(ms, 음수 = 앞으로) |
 | `--fail-under` | — | 평균 신뢰도가 이 값보다 낮으면 종료 코드 5 (CI용) |
 | `--review-below` | `0.6` | 신뢰도가 이 값보다 낮은 줄을 확인 대상으로 표시 |
+| `--gpu` | 끔 | GPU 지원 빌드에서 GPU(macOS는 Metal) 사용. 기본은 CPU |
 | `--json` | 끔 | 결과 요약을 stdout에 JSON으로 |
 
 ## 가사 입력

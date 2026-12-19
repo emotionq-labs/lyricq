@@ -1,7 +1,7 @@
 //! M0 measurement helper: run one recognizer configuration and write the timeline JSON.
 //!
 //! cargo run --release -p lyricq-core --features metal --example m0 -- \
-//!     <audio> <lyrics> <out.json> [--model small] [--t0] [--no-prompt] [--level word]
+//!     <audio> <lyrics> <out.json> [--model small] [--gpu] [--t0] [--no-prompt] [--level word]
 use lyricq_core::align::whisper::{Onset, WhisperRecognizer};
 use lyricq_core::{formats, lyrics, models, pipeline, Level};
 use std::path::PathBuf;
@@ -23,7 +23,8 @@ fn main() -> lyricq_core::Result<()> {
     );
     let model = opt("--model").unwrap_or_else(|| "small".into());
     let info = models::find_or_err(&model)?;
-    let mut rec = WhisperRecognizer::load(&models::installed_path(info)?, info.name, true)?;
+    let mut rec =
+        WhisperRecognizer::load(&models::installed_path(info)?, info.name, flag("--gpu"))?;
     if flag("--context") {
         rec.no_context = false;
     }
