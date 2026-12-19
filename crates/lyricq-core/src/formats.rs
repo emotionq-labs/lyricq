@@ -157,6 +157,22 @@ pub fn frame_of(ms: u64, fps: f64) -> u64 {
     ((ms as f64 / 1000.0) * fps + 1e-9).floor() as u64
 }
 
+/// Frame timecode `MM:SS.FF` of `ms` at `fps`: minutes and seconds of the clock time, then the
+/// frame inside that second (`floor(ms_in_second × fps / 1000)`). Minutes grow past 99 when needed;
+/// frames are zero-padded to the width of the largest frame number (2 digits up to 100 fps).
+pub fn fmt_frame_clock(ms: u64, fps: f64) -> String {
+    let width = ((fps.ceil() as u64).saturating_sub(1))
+        .to_string()
+        .len()
+        .max(2);
+    format!(
+        "{:02}:{:02}.{:0width$}",
+        ms / 60_000,
+        (ms / 1000) % 60,
+        frame_of(ms % 1000, fps)
+    )
+}
+
 fn line_text(line: &Line, opts: &WriteOptions) -> String {
     let mut s = String::new();
     if opts.parts {
@@ -295,8 +311,8 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-/// CSV with `start_time,end_time,lyrics` (+ `start_frame,end_frame` with `frames`, + `singer` with
-/// `parts`). One row per unit of the timeline's level. UTF-8 with BOM so Excel reads Korean correctly.
+/// CSV with `start_time,end_time,lyrics` (+ `start_frame,end_frame` as `MM:SS.FF` with `frames`,
+/// + `singer` with `parts`). One row per unit of the timeline's level. UTF-8 with BOM so Excel reads Korean correctly.
 fn to_csv(tl: &Timeline, opts: &WriteOptions) -> String {
     let mut s = String::from("\u{FEFF}start_time,end_time,");
     if opts.frames {
@@ -314,8 +330,8 @@ fn to_csv(tl: &Timeline, opts: &WriteOptions) -> String {
             let _ = write!(
                 s,
                 "{},{},",
-                frame_of(start, opts.fps),
-                frame_of(end, opts.fps)
+                fmt_frame_clock(start, opts.fps),
+                fmt_frame_clock(end, opts.fps)
             );
         }
         s.push_str(&csv_field(text));
@@ -459,6 +475,17 @@ mod tests {
     }
 
     #[test]
+    fn frame_clock() {
+        assert_eq!(fmt_frame_clock(12_340, 30.0), "00:12.10");
+        assert_eq!(fmt_frame_clock(0, 30.0), "00:00.00");
+        assert_eq!(fmt_frame_clock(59_999, 30.0), "00:59.29");
+        assert_eq!(fmt_frame_clock(125_500, 24.0), "02:05.12");
+        assert_eq!(fmt_frame_clock(6_000_000, 30.0), "100:00.00");
+        assert_eq!(fmt_frame_clock(1_500, 120.0), "00:01.060");
+        assert_eq!(fmt_frame_clock(1_999, 29.97), "00:01.29");
+    }
+
+    #[test]
     fn csv_default_columns() {
         let csv = render(&line_level(), Format::Csv, &WriteOptions::default()).unwrap();
         let mut lines = csv.lines();
@@ -485,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             rows[1],
-            "00:00:12.340,00:00:15.020,370,450,너를 처음 (ooh),F"
+            "00:00:12.340,00:00:15.020,00:12.10,00:15.00,너를 처음 (ooh),F"
         );
     }
 

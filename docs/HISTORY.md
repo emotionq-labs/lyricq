@@ -75,8 +75,9 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
 
 - **JSON is canonical**, every other format is rendered from it; `convert` re-renders without re-aligning.
 - **Enhanced LRC is written as `<stem>.enhanced.lrc`** so `-f lrc,elrc` never collides.
-- **CSV** default columns `start_time,end_time,lyrics` (`HH:MM:SS.mmm`), `--frames` adds `start_frame,end_frame` with
-  `floor(seconds × fps)` (default 30 fps), UTF-8 with BOM for Excel, CRLF rows. Analysis values (confidence) are JSON-only.
+- **CSV** default columns `start_time,end_time,lyrics` (`HH:MM:SS.mmm`), `--frames` adds `start_frame,end_frame` as
+  `MM:SS.FF` (frame inside the second = `floor(ms × fps / 1000)`, default 30 fps; owner's request, replacing plain frame
+  numbers), UTF-8 with BOM for Excel, CRLF rows. Analysis values (confidence) are JSON-only.
 - **Singer labels**: bracket labels are always removed from the sung text; `Name:` prefixes are only recognized with
   `--parts` (too easy to confuse with a colon in lyrics).
 - **Japanese/Chinese words** are one character each (small kana stay with the previous mora) until a morphological

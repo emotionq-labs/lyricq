@@ -15,7 +15,7 @@ project uses [Semantic Versioning](https://semver.org/).
 - Lyrics input: `.txt`, `.lrc` (re-sync) and `.md`; section headers and repeat markers are ignored; optional singer
   and backing-vocal handling (`--parts`).
 - Output: JSON (canonical), LRC, Enhanced LRC, SRT, WebVTT and CSV (`start_time,end_time,lyrics`, optional
-  `start_frame,end_frame` with `--frames`/`--fps`, default 30 fps).
+  `start_frame,end_frame` as `MM:SS.FF` with `--frames`/`--fps`, default 30 fps).
 - Alignment levels `line`, `word`, `syllable` (Korean syllables, Japanese morae).
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`; presets `fast` (`small`) and
   `accurate` (`large-v3-turbo`); SHA-256-verified model downloads; exit codes for scripting and CI.

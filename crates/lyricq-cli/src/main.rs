@@ -111,7 +111,7 @@ struct WriteArgs {
     /// Include singer labels ([F], [M], Name:) and backing vocals in the output.
     #[arg(long)]
     parts: bool,
-    /// Add start_frame,end_frame columns to CSV output.
+    /// Add start_frame,end_frame columns (MM:SS.FF) to CSV output.
     #[arg(long)]
     frames: bool,
     /// Frame rate for --frames.

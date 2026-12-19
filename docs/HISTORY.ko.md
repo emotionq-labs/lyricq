@@ -69,8 +69,8 @@ R 허수)으로 사용. 출력 스펙트로그램은 3 073 bin까지 0으로 채
 
 - **JSON이 정식 포맷**이고 나머지는 모두 JSON에서 만듦. `convert`는 다시 정렬하지 않고 출력만 다시 함.
 - **Enhanced LRC는 `<stem>.enhanced.lrc`**로 저장해 `-f lrc,elrc`에서 파일명이 겹치지 않게 함.
-- **CSV** 기본 열 `start_time,end_time,lyrics`(`HH:MM:SS.mmm`), `--frames`로 `start_frame,end_frame` 추가
-  (`floor(초 × fps)`, 기본 30 fps). Excel용 BOM 포함 UTF-8, CRLF 행. 신뢰도 같은 분석 값은 JSON에만.
+- **CSV** 기본 열 `start_time,end_time,lyrics`(`HH:MM:SS.mmm`), `--frames`로 `start_frame,end_frame`을 `MM:SS.FF`로
+  추가(그 초 안의 프레임 = `floor(밀리초 × fps / 1000)`, 기본 30 fps. 소유자 요청으로 프레임 번호 대신 사용). Excel용 BOM 포함 UTF-8, CRLF 행. 신뢰도 같은 분석 값은 JSON에만.
 - **가수 표기**: 대괄호 표기는 항상 가사 텍스트에서 지움. `이름:` 접두어는 가사 속 콜론과 헷갈리기 쉬워 `--parts`일 때만 인식.
 - **일본어·중국어 단어**는 형태소 분석기를 넣기 전까지 글자 하나가 한 단어(작은 가나는 앞 모라에 붙임). ROADMAP 참고.
 - **음절**은 단어 구간을 글자 비중으로 나눔. 음향 기반 분할은 ROADMAP.

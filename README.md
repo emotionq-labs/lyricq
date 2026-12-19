@@ -62,7 +62,7 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically. For 
 | `--model` | — | Any recognition model from `lyricq models list` (overrides `--preset`) |
 | `--separate` / `--no-separate` | by preset | Force vocal separation on or off (default: off with `fast`, on with `accurate`) |
 | `--parts` | off | Keep singer labels and backing vocals (see below) |
-| `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` to CSV |
+| `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` (`MM:SS.FF`) to CSV |
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
 | `--fail-under` | — | Exit with code 5 when mean confidence is below this (CI) |
 | `--review-below` | `0.6` | Lines below this confidence are listed for review |
@@ -94,11 +94,11 @@ vocals in parentheses are kept separately and not word-aligned.
 | `elrc` | `<stem>.enhanced.lrc` | Enhanced LRC (A2) with `<mm:ss.xx>` word/syllable tags |
 | `srt` | `<stem>.srt` | One cue per line |
 | `vtt` | `<stem>.vtt` | WebVTT, with `<hh:mm:ss.mmm>` word timing at `word` level |
-| `csv` | `<stem>.csv` | `start_time,end_time,lyrics` (`HH:MM:SS.mmm`); `--frames` adds `start_frame,end_frame` (`floor(seconds × fps)`, frame 0 = 0 s); one row per unit of `--level`; UTF-8 with BOM |
+| `csv` | `<stem>.csv` | `start_time,end_time,lyrics` (`HH:MM:SS.mmm`); `--frames` adds `start_frame,end_frame` as `MM:SS.FF` (minutes, seconds, frame inside that second = `floor(ms × fps / 1000)`; frames padded to 2 digits, 3 above 100 fps); one row per unit of `--level`; UTF-8 with BOM |
 
 ```csv
 start_time,end_time,start_frame,end_frame,lyrics
-00:00:12.340,00:00:15.020,370,450,너를 처음 만난 날
+00:00:12.340,00:00:15.020,00:12.10,00:15.00,너를 처음 만난 날
 ```
 
 ## Models

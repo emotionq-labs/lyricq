@@ -60,7 +60,7 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `--model` | — | `lyricq models list`의 인식 모델 직접 지정(`--preset`보다 우선) |
 | `--separate` / `--no-separate` | 프리셋에 따름 | 보컬 분리를 강제로 켜거나 끔(기본: `fast`는 끔, `accurate`는 켬) |
 | `--parts` | 끔 | 가수 표기와 백킹 보컬 유지(아래 참고) |
-| `--frames` / `--fps` | 끔 / `30` | CSV에 `start_frame,end_frame` 추가 |
+| `--frames` / `--fps` | 끔 / `30` | CSV에 `start_frame,end_frame`(`MM:SS.FF`) 추가 |
 | `--offset` | `0` | 전체 시각 이동(ms, 음수 = 앞으로) |
 | `--fail-under` | — | 평균 신뢰도가 이 값보다 낮으면 종료 코드 5 (CI용) |
 | `--review-below` | `0.6` | 신뢰도가 이 값보다 낮은 줄을 확인 대상으로 표시 |
@@ -89,11 +89,11 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `elrc` | `<stem>.enhanced.lrc` | Enhanced LRC(A2), 단어·음절마다 `<mm:ss.xx>` 태그 |
 | `srt` | `<stem>.srt` | 줄마다 자막 하나 |
 | `vtt` | `<stem>.vtt` | WebVTT, `word` 수준이면 `<hh:mm:ss.mmm>` 단어 타이밍 |
-| `csv` | `<stem>.csv` | `start_time,end_time,lyrics`(`HH:MM:SS.mmm`). `--frames`로 `start_frame,end_frame` 추가(`floor(초 × fps)`, 0번 프레임 = 0초). `--level` 단위로 한 행. BOM 포함 UTF-8 |
+| `csv` | `<stem>.csv` | `start_time,end_time,lyrics`(`HH:MM:SS.mmm`). `--frames`로 `start_frame,end_frame`을 `MM:SS.FF`로 추가(분, 초, 그 초 안의 프레임 = `floor(밀리초 × fps / 1000)`. 프레임은 2자리, 100fps 초과면 3자리). `--level` 단위로 한 행. BOM 포함 UTF-8 |
 
 ```csv
 start_time,end_time,start_frame,end_frame,lyrics
-00:00:12.340,00:00:15.020,370,450,너를 처음 만난 날
+00:00:12.340,00:00:15.020,00:12.10,00:15.00,너를 처음 만난 날
 ```
 
 ## 모델
