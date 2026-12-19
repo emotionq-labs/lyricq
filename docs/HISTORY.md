@@ -44,7 +44,8 @@ scripts/bench.py         runs `lyricq align` over a manifest of reference songs 
    the initial prompt. Token onset = `t_dtw` − 400 ms (see measurements).
 3. Drop runs of ≥4 tokens sharing one onset (hallucination, see pitfalls).
    Gap pass: every interior gap of ≥4 s between tokens is recognized again without a prompt and its tokens are merged
-   (whisper skips repeated phrases, see pitfalls).
+   (whisper skips repeated phrases, see pitfalls). On a vocal stem, gaps voiced <30 % (VAD) are instrumental breaks
+   and skipped.
 4. Normalize both texts to characters (NFKC, lowercase, no punctuation, Hangul → jamo, katakana → hiragana) and run a
    semi-global Needleman–Wunsch alignment (lyrics fully aligned, free leading/trailing gaps in the transcript).
    Match +2, mismatch −1, gap −1.
@@ -179,6 +180,12 @@ Later experiments on the same benchmark, both dropped:
 A short window does not make whisper's DTW onset sharper; it only costs 2.6× time. Packed gaps lose the context
 whisper needs: *Works On My Machine* fell back to the pre-gap-pass level (±1 s 57.7 %) and *마지막 사진* `accurate`
 dropped from 96.4 % to 85.7 % within 1 s, for a 10 % time saving.
+
+**Skipping unvoiced gaps (kept).** On the full mix every gap measures ~100 % voiced (the energy VAD hears the band),
+so nothing can be skipped with `fast`. On the vocal stem, the 6 of 33 gaps voiced <30 % all returned only
+hallucinations ("Thank you.", "You're welcome.", "아"). Skipping them with `accurate`: same accuracy (83.0 / 91.4 /
+95.5 %), 197.5 → 190–195 s; that is within run-to-run noise (unchanged `fast` runs vary 157–167 s), so the gain is
+fewer hallucinated tokens, not speed. A 50 % threshold drops a sung gap in *Works On My Machine* (95.1 % within 1 s), hence 30 %.
 
 Per song (final, `fast`, ≤0.3 s): 75.0, 75.0, 78.6, 89.5, 90.5, 86.0, 91.8, 65.4 %. Total time for the 8 songs: 167 s
 `fast` (was 118 s: the gap pass re-recognizes instrumental breaks too), 198 s `accurate`.

@@ -28,8 +28,8 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - Exists: `scripts/bench.py` + 8 reference songs (owner's, outside the repo). Still to do: Japanese songs, a reference
   for *Don't Skip Me*, JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
   (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
-  instrumental breaks: +40 % time with `fast`; packing gaps into one buffer was tried and loses accuracy — skipping
-  gaps the VAD marks as unvoiced on the vocal stem is the next thing to try).
+  instrumental breaks: +40 % time with `fast`; packing gaps into one buffer loses accuracy; skipping unvoiced gaps
+  works only on the vocal stem — the full mix needs a vocal-presence detector that ignores the band).
 - Short CC-licensed regression clips in CI (needs a tiny model download in CI or a cached model).
 
 ## 2. GUI (M3)

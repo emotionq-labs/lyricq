@@ -232,6 +232,15 @@ pub fn align_audio(
     let gaps = token_gaps(&tokens, GAP_RETRY_MS);
     if !gaps.is_empty() {
         for (gi, &(lo, hi)) in gaps.iter().enumerate() {
+            // On a vocal stem the VAD tells instrumental breaks from singing; re-recognizing a
+            // break only yields hallucinations ("Thank you."). On a full mix every gap looks
+            // voiced, so this never skips there.
+            if opts.vocals_only
+                && (vad.voiced_ms(lo, hi) as f64) < GAP_MIN_VOICED * (hi - lo) as f64
+            {
+                debug_tokens(&format!("gap [{lo}-{hi} ms] skipped: unvoiced"), &[]);
+                continue;
+            }
             let p = progress.clone();
             let base = 70.0 + 10.0 * gi as f32 / gaps.len() as f32;
             let gap_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
@@ -416,6 +425,10 @@ const LEGATO_GAP_MS: u64 = 1_000;
 const MIN_RETRY_WINDOW_MS: u64 = 2_000;
 /// Interior silences between recognized tokens at least this long are recognized again.
 const GAP_RETRY_MS: u64 = 4_000;
+
+/// On a vocal stem, gaps voiced for less than this fraction are instrumental breaks and are not
+/// re-recognized. 0.5 already drops a sung gap (measured), so keep the margin.
+const GAP_MIN_VOICED: f64 = 0.3;
 
 /// Interior gaps `[end of a token, start of the next)` of at least `min_ms`.
 fn token_gaps(tokens: &[RecToken], min_ms: u64) -> Vec<(u64, u64)> {
