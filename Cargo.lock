@@ -754,6 +754,7 @@ dependencies = [
  "audioadapter",
  "audioadapter-buffers",
  "dirs",
+ "log",
  "realfft",
  "rubato",
  "rustls",

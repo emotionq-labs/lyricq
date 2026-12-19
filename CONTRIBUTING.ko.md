@@ -61,8 +61,8 @@ cargo test --workspace
 ## 정렬 작업
 
 정렬 로직은 `lyricq-core`(`align/`, `pipeline.rs`)에 있고, CLI는 인자를 해석하고 파일을 쓰기만 합니다. 빌드에는 CMake와
-C/C++ 툴체인(whisper.cpp)이 필요합니다. 타이밍에 영향을 줄 수 있는 변경은 권리를 가진 곡으로 `examples/m0.rs`와
-`scripts/eval_lines.py`를 써서 변경 전후를 측정하고, 그 수치를 pull request와 `docs/HISTORY.ko.md`에 적습니다.
+C/C++ 툴체인(whisper.cpp)이 필요합니다. 타이밍에 영향을 줄 수 있는 변경은 권리를 가진 곡으로 `scripts/bench.py`(곡 하나는
+`examples/m0.rs` + `scripts/eval_lines.py`)를 써서 변경 전후를 측정하고, 그 수치를 pull request와 `docs/HISTORY.ko.md`에 적습니다.
 권리가 없는 음원은 커밋하지 않습니다.
 
 GUI(`crates/lyricq-gui`, Tauri 2, MasterQ처럼 순수 HTML/JS/CSS 프런트엔드)는 예정되어 있습니다. `docs/ROADMAP.ko.md`를 참고하세요.

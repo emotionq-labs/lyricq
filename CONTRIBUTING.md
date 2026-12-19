@@ -62,7 +62,8 @@ cargo test --workspace
 
 Alignment logic lives in `lyricq-core` (`align/`, `pipeline.rs`); the CLI only parses arguments and writes files.
 Building needs CMake and a C/C++ toolchain (whisper.cpp). Any change that can affect timing must be measured before
-and after with `examples/m0.rs` and `scripts/eval_lines.py` on songs you have the rights to, and the numbers go into
+and after with `scripts/bench.py` (or `examples/m0.rs` + `scripts/eval_lines.py` for one song) on songs you have the
+rights to, and the numbers go into
 the pull request and `docs/HISTORY.md`. Do not commit audio you do not own.
 
 The GUI (`crates/lyricq-gui`, Tauri 2, plain HTML/JS/CSS frontend like MasterQ) is planned; see `docs/ROADMAP.md`.

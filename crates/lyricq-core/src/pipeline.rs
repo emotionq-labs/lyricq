@@ -66,8 +66,12 @@ pub fn resolve_language(opts: &AlignOptions, lyrics: &Lyrics) -> Option<String> 
 
 /// Opening lyrics used as a recognition prompt, kept well under whisper's prompt limit.
 pub fn prompt_text(lyrics: &Lyrics) -> String {
-    let plain = lyrics.plain_text().replace('\n', " ");
-    let cjk = text::guess_language(&plain).is_some();
+    truncate_prompt(&lyrics.plain_text().replace('\n', " "))
+}
+
+/// Whole words of `plain` up to 100 characters for CJK text, 350 otherwise.
+fn truncate_prompt(plain: &str) -> String {
+    let cjk = text::guess_language(plain).is_some();
     let limit = if cjk { 100 } else { 350 };
     let mut out = String::new();
     for word in plain.split_whitespace() {
@@ -167,29 +171,79 @@ pub fn align_audio(
     let vad = Vad::detect(&audio.samples, audio.sample_rate);
     // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
     // that opens with many seconds of silence, which separated vocals often do.
-    let mut recognize = |lo: u64, hi: u64, prompt: &str, p: ProgressFn| -> Result<Vec<RecToken>> {
-        let lo = vad
-            .first_voiced(lo, hi)
-            .map_or(lo, |v| v.saturating_sub(LEAD_IN_MS).max(lo));
-        let sr = audio.sample_rate as u64;
-        let a = ((lo * sr / 1000) as usize).min(audio.samples.len());
-        let b = ((hi * sr / 1000) as usize).clamp(a, audio.samples.len());
-        let mut tokens = align::drop_collapsed(&recognizer.recognize(
-            &audio.samples[a..b],
-            language.as_deref(),
-            prompt,
-            p,
-        )?);
-        for t in &mut tokens {
-            t.start_ms += lo;
-            t.end_ms += lo;
-        }
-        Ok(tokens)
-    };
+    let mut recognize_span =
+        |lo: u64, hi: u64, prompt: &str, p: ProgressFn| -> Result<Vec<RecToken>> {
+            let sr = audio.sample_rate as u64;
+            let a = ((lo * sr / 1000) as usize).min(audio.samples.len());
+            let b = ((hi * sr / 1000) as usize).clamp(a, audio.samples.len());
+            if std::env::var_os("LYRICQ_DEBUG_TOKENS").is_some() {
+                eprintln!(
+                    "recognize [{lo}-{hi} ms] {} samples, prompt {} chars",
+                    b - a,
+                    prompt.chars().count()
+                );
+            }
+            let mut tokens = align::drop_collapsed(&recognizer.recognize(
+                &audio.samples[a..b],
+                language.as_deref(),
+                prompt,
+                p,
+            )?);
+            for t in &mut tokens {
+                t.start_ms += lo;
+                t.end_ms += lo;
+            }
+            Ok(tokens)
+        };
+    // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
+    // that opens with many seconds of silence, which separated vocals often do. With `split`,
+    // windows longer than 30 s are cut into equal parts of at most 30 s, so each is decoded as
+    // a single segment (see the recognizer).
+    let mut recognize =
+        |lo: u64, hi: u64, prompt: &str, split: bool, p: ProgressFn| -> Result<Vec<RecToken>> {
+            let lo = vad
+                .first_voiced(lo, hi)
+                .map_or(lo, |v| v.saturating_sub(LEAD_IN_MS).max(lo));
+            let parts = if split {
+                hi.saturating_sub(lo).div_ceil(MAX_RETRY_PART_MS).max(1)
+            } else {
+                1
+            };
+            let step = hi.saturating_sub(lo).div_ceil(parts);
+            let mut tokens = Vec::new();
+            for k in 0..parts {
+                let (a, b) = (lo + k * step, (lo + (k + 1) * step).min(hi));
+                // The prompt describes the whole window; only the first part gets it.
+                let part_prompt = if k == 0 { prompt } else { "" };
+                tokens.extend(recognize_span(a, b, part_prompt, p.clone())?);
+            }
+            Ok(tokens)
+        };
     let p = progress.clone();
     let rec_progress: ProgressFn = Arc::new(move |pct| p(Stage::Recognize, pct * 0.8));
-    let tokens = recognize(0, duration, &prompt, rec_progress)?;
+    let mut tokens = recognize(0, duration, &prompt, false, rec_progress)?;
     debug_tokens("pass 1", &tokens);
+
+    // Gap pass: whisper sometimes writes a repeated phrase once and skips the repeats, leaving
+    // seconds of singing without tokens; a few stray tokens then anchor the wrong repeats.
+    // Re-recognize every long interior gap without a prompt and merge its tokens before
+    // matching, so the final match sees the whole song. Variants measured worse on the
+    // benchmark (see HISTORY): filtering gaps by the first match, a lyrics prompt, extra context.
+    let gaps = token_gaps(&tokens, GAP_RETRY_MS);
+    if !gaps.is_empty() {
+        for (gi, &(lo, hi)) in gaps.iter().enumerate() {
+            let p = progress.clone();
+            let base = 70.0 + 10.0 * gi as f32 / gaps.len() as f32;
+            let gap_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
+            let extra: Vec<RecToken> = recognize(lo, hi, "", true, gap_progress)?
+                .into_iter()
+                .filter(|t| t.start_ms >= lo && t.start_ms < hi)
+                .collect();
+            debug_tokens(&format!("gap [{lo}-{hi} ms]"), &extra);
+            tokens.extend(extra);
+        }
+        tokens.sort_by_key(|t| t.start_ms);
+    }
     let mut matched = words.match_tokens(&tokens, 0..words.text.len());
 
     // Second pass: re-recognize just the audio between good anchors for runs of lines that
@@ -226,7 +280,7 @@ pub fn align_audio(
             let base = 80.0 + 20.0 * ri as f32 / runs.len() as f32;
             let p = progress.clone();
             let retry_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
-            let retry = recognize(lo, hi, prompt, retry_progress)?;
+            let retry = recognize(lo, hi, prompt, true, retry_progress)?;
             debug_tokens(
                 &format!(
                     "retry lines {}-{} [{lo}-{hi} ms]{}",
@@ -360,6 +414,23 @@ const LEGATO_GAP_MS: u64 = 1_000;
 
 /// Shortest audio window worth a second recognition pass.
 const MIN_RETRY_WINDOW_MS: u64 = 2_000;
+/// Interior silences between recognized tokens at least this long are recognized again.
+const GAP_RETRY_MS: u64 = 4_000;
+
+/// Interior gaps `[end of a token, start of the next)` of at least `min_ms`.
+fn token_gaps(tokens: &[RecToken], min_ms: u64) -> Vec<(u64, u64)> {
+    tokens
+        .windows(2)
+        .filter_map(|w| {
+            let (lo, hi) = (w[0].end_ms, w[1].start_ms);
+            (hi >= lo + min_ms).then_some((lo, hi))
+        })
+        .collect()
+}
+
+/// Retry and gap windows are cut into parts no longer than this (whisper's chunk length).
+const MAX_RETRY_PART_MS: u64 = 30_000;
+
 /// Audio kept before the first voiced frame of a recognition window.
 const LEAD_IN_MS: u64 = 1_000;
 
@@ -685,6 +756,13 @@ mod tests {
             &AlignOptions::default(),
         );
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn interior_token_gaps() {
+        let toks = vec![tok("a", 0, 500), tok("b", 600, 900), tok("c", 6_000, 6_500)];
+        assert_eq!(token_gaps(&toks, 4_000), vec![(900, 6_000)]);
+        assert!(token_gaps(&toks[..2], 4_000).is_empty());
     }
 
     #[test]

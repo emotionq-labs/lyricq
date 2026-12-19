@@ -9,13 +9,15 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 ## 1. Accuracy (M2)
 
 ### R1. Line starts inside continuous singing
-- **Why:** vocal separation is in (see `HISTORY.md`), but the best configuration reaches 88.5 % within 0.3 s (target
-  ≥95 %). What is left: a systematic +0.3–0.4 s lag on lines sung without a pause before them, and rare DTW onsets that
-  land seconds early after a long held note.
-- **How:** onset detection that works inside singing on the vocal stem (spectral flux or pitch change near the
-  recognized start, not raw energy — energy rises were tried and failed); reject a word start that is far from its
-  word's other tokens; try a stronger separation model only if its license is confirmed (UVR models: ask the authors).
-- **Done when:** ≥95 % within 0.3 s on the reference songs with the default preset, numbers in `HISTORY.md`.
+- **Why:** on the 8-song benchmark line starts are within 0.3 s for 81 % (`fast`) / 83 % (`accurate`) of lines,
+  within 1 s for ~95 % (target ≥95 % within 0.3 s). What is left: line starts 0.3–0.8 s late, and a few lines seconds
+  off in highly repetitive sections.
+- **Tried and dropped** (numbers in `HISTORY.md`): a line-start offset, energy-rise snapping, spectral-flux snapping,
+  whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context.
+- **Next ideas:** a second, local alignment per line (short window around the line with the line as prompt, DTW of
+  that window only); voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
+  frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
+- **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
 ### R2. Word and syllable precision
 - Acoustic syllable split (energy/pitch change points) instead of character-weight split; better last-word-of-line ends.
@@ -23,9 +25,10 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Done when:** a word-level reference exists for at least one song and word MAE is reported.
 
 ### R3. Benchmark set and harness
-- More reference songs (Korean, Japanese, English; rights confirmed), a `lyricq-bench` harness replacing
-  `examples/m0.rs` + `scripts/eval_lines.py`, JamendoLyrics MultiLang once its license is confirmed, results in
-  `docs/BENCHMARK.md` (+ `.ko.md`). Re-check the −400 ms DTW correction and the separation default on the larger set.
+- Exists: `scripts/bench.py` + 8 reference songs (owner's, outside the repo). Still to do: Japanese songs, a reference
+  for *Don't Skip Me*, JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
+  (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
+  instrumental breaks: +40 % time with `fast`).
 - Short CC-licensed regression clips in CI (needs a tiny model download in CI or a cached model).
 
 ## 2. GUI (M3)

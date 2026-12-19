@@ -13,6 +13,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | — | Plan written and confirmed (`docs/PLAN*.md`) |
 | 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
 | 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
+| 2026-12-19 | 0.1.0 (unreleased) | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
 
 ## Architecture
 
@@ -28,7 +29,10 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
                      formats.rs   JSON, LRC, Enhanced LRC, SRT, VTT, CSV
                      models.rs    registry with pinned size + SHA-256, download, cache
 crates/lyricq-cli    main.rs      align, batch, convert, models
-examples/m0.rs, scripts/eval_lines.py   measurement tools
+examples/m0.rs           one configuration on one song (debug env: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
+                         LYRICQ_WHISPER_LOG)
+scripts/eval_lines.py    line-start accuracy of one timeline against a reference CSV (pairs lines by text)
+scripts/bench.py         runs `lyricq align` over a manifest of reference songs and reports per song + overall
 ```
 
 ### Alignment pipeline (v1 `whisper` backend)
@@ -39,6 +43,8 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 2. Whisper (greedy, temperature 0) with DTW token timestamps; the opening lyrics (≤100 CJK / 350 Latin characters) are
    the initial prompt. Token onset = `t_dtw` − 400 ms (see measurements).
 3. Drop runs of ≥4 tokens sharing one onset (hallucination, see pitfalls).
+   Gap pass: every interior gap of ≥4 s between tokens is recognized again without a prompt and its tokens are merged
+   (whisper skips repeated phrases, see pitfalls).
 4. Normalize both texts to characters (NFKC, lowercase, no punctuation, Hangul → jamo, katakana → hiragana) and run a
    semi-global Needleman–Wunsch alignment (lyrics fully aligned, free leading/trailing gaps in the transcript).
    Match +2, mismatch −1, gap −1.
@@ -46,7 +52,8 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
    matched; drop a line's outermost matched word when it is far from the rest of the line.
 6. Second pass: for runs of lines with confidence <0.5, re-recognize only the audio between the surrounding anchors,
    first with those lines as prompt, then without a prompt if needed; keep a result when its confidence-weighted
-   coverage (Σ confidence × characters) is higher.
+   coverage (Σ confidence × characters) is higher. Retry and gap windows longer than 30 s are cut into equal parts;
+   every window of ≤30 s is decoded as a single segment (whisper.cpp abort, see pitfalls).
 7. Interpolate unmatched words between anchors by character weight inside voiced frames (energy VAD); a run in a long gap
    hugs the next line if it starts a line, else trails the previous one.
 8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato), add
@@ -93,6 +100,10 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   both the most accurate result and the fix for the CPU repetition loop (table below).
 - **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
   mistaken for the voice.
+- **No line-start offset.** Over 8 songs an extra shift of line starts makes ≤0.3 s worse (0 ms 83.7 %, −50 ms 83.4 %,
+  −100 ms 78.3 %, `fast`); per-song median errors range from −0.12 s to +0.12 s, so there is no common bias left to
+  remove. On the first song alone −100 ms looked like +11 points: one song is not enough to tune anything.
+- **Gap pass without prompt and without extra context**: both variants measured worse (table below).
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
 
@@ -141,6 +152,33 @@ Conclusions:
   keep the systematic +0.3–0.4 s lag.
 - Line-level target (≥95 % within 0.3 s) is still not met; best is 88.5 %.
 
+## Benchmark (2026-12-19)
+
+Eight songs by the owner with hand-made line timelines (488 lines; Korean, English and mixed; ballad, trot, pop, a
+repetitive novelty song): *당신이라는 기적*, *너를 좋아하던 나에게*, *마지막 사진*, *그날의 신호 (트로트 버전)*,
+*The Last Song Tonight*, *맨발*, *행성의 자격*, *Works On My Machine*. The manifest and the songs stay outside the
+repository. `fast` on CPU, `accurate` on Metal. Line start ≤0.3 s / ≤0.5 s / ≤1 s over all lines.
+
+| Build | `fast` | `accurate` | *Works On My Machine*, `fast` |
+|---|---|---|---|
+| before (vocal separation commit) | 78.3 / 87.7 / 92.0 % | 83.6 / 91.6 / 94.9 % | 50.0 / 53.8 / 57.7 % |
+| + gap pass | 81.1 / 90.6 / 95.5 % | 84.0 / 92.2 / 95.9 % | 66.7 / 70.5 / 79.5 % |
+| gap pass, only where lyrics seem missing | 79.7 / 89.1 / 93.9 % | — | 59.0 / 62.8 / 69.2 % |
+| gap pass with a lyrics prompt | 79.9 / 89.1 / 94.3 % | 83.0 / 91.0 / 95.5 % | 61.5 / 65.4 / 73.1 % |
+| gap pass with 1.5 s context | 79.9 / 89.8 / 94.3 % | — | 60.3 / 65.4 / 71.8 % |
+| **final: gap pass + single-segment windows** | **80.9 / 90.4 / 94.9 %** | **83.0 / 91.4 / 95.5 %** | 65.4 / 69.2 / 75.6 % |
+
+Per song (final, `fast`, ≤0.3 s): 75.0, 75.0, 78.6, 89.5, 90.5, 86.0, 91.8, 65.4 %. Total time for the 8 songs: 167 s
+`fast` (was 118 s: the gap pass re-recognizes instrumental breaks too), 198 s `accurate`.
+
+Conclusions:
+- The ≥95 % within 0.3 s target is far away (81–83 %); ±1 s is ~95 %. Most remaining misses are +0.3–0.8 s late line
+  starts and a few lines several seconds off in repetitive sections.
+- Single-segment decoding costs a little accuracy against the plain gap pass (`accurate` 95.9 → 95.5 % within 1 s) but
+  prevents a crash; correctness first.
+- *Don't Skip Me* (English, no reference): `fast` and `accurate` agree within 0.3 s on 48 of 53 lines; it crashed
+  `accurate` before the whisper.cpp workaround.
+
 ## Pitfalls
 
 - **Whisper repetition loops.** With the lyrics prompt, `large-v3-turbo` replayed "You're my hero, my only one who's in
@@ -161,6 +199,16 @@ Conclusions:
   real silence (VAD) are used.
 - **CPU and GPU runs differ.** Whisper results are deterministic per device but not across devices; `large-v3-turbo`
   on the full mix looped on CPU and not on Metal. Compare configurations on the same device.
+- **whisper.cpp aborts on very short segments with DTW.** When a decode pass advances less than ~0.14 s, the DTW
+  median filter (width 7) has fewer frames than its width and `WHISPER_ASSERT(filter_width < a->ne[2])` aborts the
+  process (exit 134, no message: whisper logs go to the `log` crate). Seen on a prompted 30.08 s retry window of
+  *Don't Skip Me* with `large-v3-turbo`. Windows of ≤30 s are now decoded as one segment and longer retry windows split.
+  Find such crashes with `lldb --batch -o run -k "bt 30" -k quit -- target/release/examples/m0 ...`.
+- **Whisper skips repeated phrases.** In a chorus that repeats one line four times, whisper wrote it once and moved on,
+  leaving 4–8 s gaps without tokens; the few stray tokens then anchored the wrong repeats and the lines between collapsed
+  onto one time. The gap pass fixes part of it (*Works On My Machine* ±1 s 58 → 76 %).
+- **Reference CSVs are not always clean.** One had a time typed as `02:03:467`; references can split lines differently
+  from the lyrics file. `eval_lines.py` pairs lines by text; fix typos in a scratch copy, never in the owner's files.
 - **Local release builds** may print `stripping debug info with rust-objcopy failed` when the rustup toolchain is
   incomplete; harmless for the binary.
 - **Never write into the user's music folders while testing**: point `-o` at a scratch directory (the default output

@@ -7,7 +7,22 @@ use lyricq_core::align::whisper::{Onset, WhisperRecognizer};
 use lyricq_core::{formats, lyrics, models, pipeline, Level};
 use std::path::PathBuf;
 
+struct StderrLog;
+impl log::Log for StderrLog {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        eprintln!("[{}] {}", r.level(), r.args());
+    }
+    fn flush(&self) {}
+}
+
 fn main() -> lyricq_core::Result<()> {
+    if std::env::var_os("LYRICQ_WHISPER_LOG").is_some() {
+        let _ = log::set_logger(&StderrLog);
+        log::set_max_level(log::LevelFilter::Warn);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);

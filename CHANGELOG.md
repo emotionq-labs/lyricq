@@ -23,3 +23,6 @@ project uses [Semantic Versioning](https://semver.org/).
 - Vocal separation before recognition: KUIELab MDX-Net vocals model (`mdx-vocals`, MIT, 30 MB) run in pure Rust by
   tract on all cores. On with `--preset accurate`, off with `fast`; `--separate` / `--no-separate` override it. On the vocal stem, line starts snap to voice onsets.
 - Recognition skips leading silence in each window, and the second pass keeps the confidence-weighted best result.
+- Gap pass: long stretches without recognized words (whisper skipping repeated phrases) are recognized again.
+- Fixed: `lyricq` could abort (exit 134) inside whisper.cpp on some songs; short windows are now decoded as one segment.
+- `scripts/bench.py`: line-start accuracy over a set of reference songs; `eval_lines.py` pairs lines by text.
