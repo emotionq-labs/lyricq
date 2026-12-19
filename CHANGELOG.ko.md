@@ -1,0 +1,19 @@
+# 변경 이력
+
+[English](CHANGELOG.md) · **한국어**
+
+주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/)를 따르고,
+[Semantic Versioning](https://semver.org/)을 사용합니다.
+
+## [Unreleased]
+
+### 추가
+- `lyricq-core`: 가사-음원 정렬 엔진 — 오디오 디코딩(WAV/FLAC/MP3/M4A/OGG), DTW 토큰 타임스탬프를 쓰는 Whisper
+  (whisper.cpp) 인식기, 인식 결과와 가사의 글자 단위 semi-global 정렬, 동떨어진 매칭 제거, 매칭이 안 된 줄의 두 번째
+  인식 패스, 환각(같은 시각에 몰린 토큰) 필터, 에너지 기반 VAD와 보간.
+- 가사 입력: `.txt`, `.lrc`(재싱크), `.md`. 섹션 표기와 반복 표기는 무시하고, 가수·백킹 보컬 처리는 선택(`--parts`).
+- 출력: JSON(정식 포맷), LRC, Enhanced LRC, SRT, WebVTT, CSV(`start_time,end_time,lyrics`, `--frames`/`--fps`로
+  `start_frame,end_frame` 추가, 기본 30 fps).
+- 정렬 수준 `line`, `word`, `syllable`(한국어 음절, 일본어 모라).
+- CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`. 프리셋 `fast`(`small`)와
+  `accurate`(`large-v3-turbo`), SHA-256 검증 모델 다운로드, 스크립트·CI용 종료 코드.

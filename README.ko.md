@@ -1,0 +1,114 @@
+# LyricQ
+
+[English](README.md) · **한국어**
+
+오픈 소스 가사 타임라인 추출기입니다. 음원과 가사를 넣으면 가사 줄·단어·음절(한국어·일본어)마다 부르는 시각을 찾아
+**LRC, Enhanced LRC, SRT, WebVTT, JSON, CSV**로 내보냅니다. macOS · Windows · Linux에서 오프라인으로 동작합니다.
+
+- **받아쓰기가 아니라 강제 정렬**: 가사는 사용자가 주고 LyricQ는 시각만 찾습니다. 인식 오류가 있어도 가사가 틀리게
+  나오지 않고, 그 부분의 시각 정확도만 조금 떨어집니다.
+- **다국어**: 한국어, 영어, 일본어, 중국어 등 Whisper가 아는 언어와, 여러 언어가 섞인 곡을 지원합니다.
+- **지금은 CLI, 다음은 GUI**: GUI 편집기는 [로드맵](docs/ROADMAP.ko.md)에 있고, 둘 다 `lyricq-core`를 공유합니다.
+
+> 상태: `0.1.0`(미출시). CLI MVP입니다. 한국어·영어 혼용 곡 1곡 실측에서 줄 시작 시각이 96%의 줄에서 0.5초 안,
+> 모든 줄에서 1초 안에 들어왔습니다([docs/HISTORY.ko.md](docs/HISTORY.ko.md) 참고).
+
+## 설치
+
+소스에서 빌드합니다(whisper.cpp 빌드를 위해 Rust stable, CMake, C/C++ 툴체인이 필요합니다).
+
+```bash
+cargo install --path crates/lyricq-cli                    # CPU
+cargo install --path crates/lyricq-cli --features metal   # macOS, Apple GPU
+```
+
+미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다.
+
+## 빠른 시작
+
+```bash
+lyricq models download small                       # 처음 한 번: 190 MB, SHA-256 검증
+lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
+lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
+lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
+lyricq convert lyrics/song.json -f vtt,csv --frames
+```
+
+`align`·`batch`에 `--download`를 붙이면 없는 모델을 자동으로 받습니다.
+
+## 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `align <AUDIO> -l <LYRICS>` | 한 곡 정렬 |
+| `batch <DIR>` | 폴더 안의 모든 음원을 같은 이름의 가사 파일과 정렬(`.txt` 우선, 그다음 `.md`, `.lrc`) |
+| `convert <JSON> -f <FORMATS>` | 저장된 JSON 타임라인을 다른 포맷으로 다시 출력(`--level`, `--offset` 선택) |
+| `models list \| download \| remove \| path` | 인식 모델 관리 |
+
+### 주요 옵션 (`align`, `batch`)
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--lang` | `auto` | 가사 언어(`ko`, `en`, `ja`, …). `auto`는 가사의 문자 체계로 추정하고, 추정이 안 되면 Whisper가 감지 |
+| `--level` | `line` | `line`, `word`, `syllable`(한국어 음절, 일본어 모라) |
+| `-f, --format` | `lrc` | 쉼표로 구분: `lrc,elrc,srt,vtt,json,csv` |
+| `-o, --out` | 음원 옆 `lyrics/` | 출력 폴더. 원본 파일은 절대 바꾸지 않음 |
+| `--preset` | `fast` | `fast` = `small` 모델, `accurate` = `large-v3-turbo` |
+| `--model` | — | `lyricq models list`의 모델 직접 지정(`--preset`보다 우선) |
+| `--parts` | 끔 | 가수 표기와 백킹 보컬 유지(아래 참고) |
+| `--frames` / `--fps` | 끔 / `30` | CSV에 `start_frame,end_frame` 추가 |
+| `--offset` | `0` | 전체 시각 이동(ms, 음수 = 앞으로) |
+| `--fail-under` | — | 평균 신뢰도가 이 값보다 낮으면 종료 코드 5 (CI용) |
+| `--review-below` | `0.6` | 신뢰도가 이 값보다 낮은 줄을 확인 대상으로 표시 |
+| `--json` | 끔 | 결과 요약을 stdout에 JSON으로 |
+
+## 가사 입력
+
+- **`.txt`**: 한 줄에 가사 한 줄, 빈 줄은 새 절. 혼자 한 줄을 차지하는 섹션 표기(`[Verse]`, `[Chorus]`)와 줄 끝의
+  반복 표기(`(x2)`, `×3`)는 정렬하지 않습니다.
+- **`.lrc`**: 기존 타임스탬프와 Enhanced LRC 단어 태그는 버리고 텍스트를 다시 정렬합니다. `[ti:] [ar:] [al:]`은 유지합니다.
+- **`.md`**: 제목은 섹션 표기로 처리하고, 목록 기호·강조·인라인 코드 표시는 지웁니다. 코드 블록·표·HTML·이미지는
+  무시하고, 링크는 표시 텍스트만 씁니다. YAML front matter의 `title`/`artist`/`album`은 LRC 태그가 됩니다.
+- UTF-8(BOM 있음/없음)과 BOM이 있는 UTF-16을 읽습니다.
+
+**듀엣과 코러스.** 기본은 가사만 출력합니다. 줄 앞의 대괄호 가수 표기(`[F]`, `[M]`, `[D]`)는 지우고, 괄호 안 텍스트는
+쓰인 그대로 그 줄에 남깁니다. `--parts`를 켜면 가수 표기(`이름:` 접두어 포함)를 유지해 LRC에는 `F: ` 접두어, VTT에는
+`<v F>`, CSV에는 `singer` 열로 출력하고, 괄호 안 백킹 보컬은 따로 보관하며 단어 정렬하지 않습니다.
+
+## 출력 포맷
+
+| 포맷 | 파일 | 내용 |
+|---|---|---|
+| `json` | `<stem>.json` | 정식 포맷: 줄 → 단어 → 음절, ms 단위 시각, 신뢰도, 메타데이터. `convert`가 다시 읽음 |
+| `lrc` | `<stem>.lrc` | 줄마다 `[mm:ss.xx]` |
+| `elrc` | `<stem>.enhanced.lrc` | Enhanced LRC(A2), 단어·음절마다 `<mm:ss.xx>` 태그 |
+| `srt` | `<stem>.srt` | 줄마다 자막 하나 |
+| `vtt` | `<stem>.vtt` | WebVTT, `word` 수준이면 `<hh:mm:ss.mmm>` 단어 타이밍 |
+| `csv` | `<stem>.csv` | `start_time,end_time,lyrics`(`HH:MM:SS.mmm`). `--frames`로 `start_frame,end_frame` 추가(`floor(초 × fps)`, 0번 프레임 = 0초). `--level` 단위로 한 행. BOM 포함 UTF-8 |
+
+```csv
+start_time,end_time,start_frame,end_frame,lyrics
+00:00:12.340,00:00:15.020,370,450,너를 처음 만난 날
+```
+
+## 모델
+
+모델은 처음 쓸 때 내려받고(바이너리에 넣지 않음) SHA-256으로 검증합니다. OS 데이터 폴더에 저장되며
+(`lyricq models path`, `LYRICQ_MODEL_DIR`로 변경), 오프라인 환경에서는 모델 파일을 그 폴더에 직접 복사하면 됩니다.
+모델 라이선스: [MODELS.ko.md](MODELS.ko.md).
+
+## 종료 코드
+
+`0` 성공 · `1` 오류 · `2` 잘못된 인자 · `3` 모델 없음 · `4` 일부 곡 실패(`batch`) · `5` 평균 신뢰도가 `--fail-under` 미만
+
+## 동작 방식
+
+디코딩 → 16 kHz mono → 가사를 프롬프트로 준 Whisper(whisper.cpp) 인식과 DTW 토큰 타임스탬프 → 정규화한 인식 결과와
+정규화한 가사(한글은 자모로 분해, 가타카나는 히라가나로)를 글자 단위로 semi-global 정렬 → 동떨어진 매칭 제거와,
+매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간 → JSON → 다른 포맷.
+자세한 내용과 실측 결과: [docs/HISTORY.ko.md](docs/HISTORY.ko.md).
+
+## 기여와 라이선스
+
+[CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)를 참고하세요. [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE) 이중 라이선스입니다.
+LyricQ는 내 컴퓨터의 파일만 처리하고, 모델 다운로드 외에는 어떤 데이터도 외부로 보내지 않습니다.

@@ -1,0 +1,21 @@
+# Changelog
+
+**English** · [한국어](CHANGELOG.ko.md)
+
+All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the
+project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `lyricq-core`: lyrics-to-audio alignment engine — audio decoding (WAV/FLAC/MP3/M4A/OGG), Whisper (whisper.cpp)
+  recognizer with DTW token timestamps, semi-global character alignment of the transcript against the lyrics,
+  outlier rejection, a second recognition pass for unmatched lines, hallucination (collapsed timestamp) filtering,
+  energy VAD and interpolation.
+- Lyrics input: `.txt`, `.lrc` (re-sync) and `.md`; section headers and repeat markers are ignored; optional singer
+  and backing-vocal handling (`--parts`).
+- Output: JSON (canonical), LRC, Enhanced LRC, SRT, WebVTT and CSV (`start_time,end_time,lyrics`, optional
+  `start_frame,end_frame` with `--frames`/`--fps`, default 30 fps).
+- Alignment levels `line`, `word`, `syllable` (Korean syllables, Japanese morae).
+- CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`; presets `fast` (`small`) and
+  `accurate` (`large-v3-turbo`); SHA-256-verified model downloads; exit codes for scripting and CI.

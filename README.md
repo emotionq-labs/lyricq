@@ -1,0 +1,120 @@
+# LyricQ
+
+**English** · [한국어](README.ko.md)
+
+Open-source lyrics timeline extractor. Give it a song and its lyrics; LyricQ finds when every line, word and
+(Korean/Japanese) syllable is sung and writes **LRC, Enhanced LRC, SRT, WebVTT, JSON or CSV**. It runs offline on
+macOS, Windows and Linux.
+
+- **Forced alignment, not transcription**: you provide the lyrics, LyricQ only finds the times. Recognition errors
+  cost local accuracy instead of producing wrong lyrics.
+- **Multilingual**: Korean, English, Japanese, Chinese and the other languages Whisper knows, including songs that
+  mix languages.
+- **CLI now, GUI next**: the GUI editor is on the [roadmap](docs/ROADMAP.md); both share `lyricq-core`.
+
+> Status: `0.1.0` (unreleased). CLI MVP. Measured on one Korean/English song: line starts within 0.5 s for 96 % of
+> lines, within 1 s for all lines (see [docs/HISTORY.md](docs/HISTORY.md)).
+
+## Install
+
+Build from source (Rust stable, CMake and a C/C++ toolchain, needed to build whisper.cpp):
+
+```bash
+cargo install --path crates/lyricq-cli                    # CPU
+cargo install --path crates/lyricq-cli --features metal   # macOS, Apple GPU
+```
+
+Prebuilt binaries and installers will be published with the first release.
+
+## Quick start
+
+```bash
+lyricq models download small                       # once: 190 MB, SHA-256 verified
+lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
+lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
+lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
+lyricq convert lyrics/song.json -f vtt,csv --frames
+```
+
+Add `--download` to `align`/`batch` to fetch a missing model automatically.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `align <AUDIO> -l <LYRICS>` | Align one song |
+| `batch <DIR>` | Align every audio file in a folder with the lyrics file of the same name (`.txt` preferred, then `.md`, then `.lrc`) |
+| `convert <JSON> -f <FORMATS>` | Re-render a saved JSON timeline (optionally `--level`, `--offset`) |
+| `models list \| download \| remove \| path` | Manage recognition models |
+
+### Main options (`align`, `batch`)
+
+| Option | Default | Description |
+|---|---|---|
+| `--lang` | `auto` | Lyrics language (`ko`, `en`, `ja`, …). `auto` guesses from the script of the lyrics, otherwise lets Whisper detect it |
+| `--level` | `line` | `line`, `word` or `syllable` (Korean syllables, Japanese morae) |
+| `-f, --format` | `lrc` | Comma-separated: `lrc,elrc,srt,vtt,json,csv` |
+| `-o, --out` | `lyrics/` next to the audio | Output folder. Source files are never modified |
+| `--preset` | `fast` | `fast` = `small` model, `accurate` = `large-v3-turbo` |
+| `--model` | — | Any model from `lyricq models list` (overrides `--preset`) |
+| `--parts` | off | Keep singer labels and backing vocals (see below) |
+| `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` to CSV |
+| `--offset` | `0` | Shift all times (ms, negative = earlier) |
+| `--fail-under` | — | Exit with code 5 when mean confidence is below this (CI) |
+| `--review-below` | `0.6` | Lines below this confidence are listed for review |
+| `--json` | off | Machine-readable summary on stdout |
+
+## Lyrics input
+
+- **`.txt`**: one lyric line per line, a blank line starts a new stanza. Section headers on their own line
+  (`[Verse]`, `[Chorus]`) and trailing repeat markers (`(x2)`, `×3`) are not aligned.
+- **`.lrc`**: existing timestamps and Enhanced LRC word tags are discarded and the text is re-aligned;
+  `[ti:] [ar:] [al:]` are kept.
+- **`.md`**: headings are section headers; list markers, emphasis and inline code are stripped; code blocks,
+  tables, HTML and images are ignored; links keep their text; YAML front matter `title`/`artist`/`album` becomes
+  LRC tags.
+- UTF-8 (with or without BOM) and UTF-16 with BOM.
+
+**Duets and chorus.** By default only the lyrics are output: bracket singer labels at the start of a line (`[F]`,
+`[M]`, `[D]`) are removed, and text in parentheses stays in the line as written. With `--parts`, singer labels
+(including `Name:` prefixes) are kept (`F: ` prefix in LRC, `<v F>` in VTT, a `singer` column in CSV) and backing
+vocals in parentheses are kept separately and not word-aligned.
+
+## Output formats
+
+| Format | File | Notes |
+|---|---|---|
+| `json` | `<stem>.json` | Canonical: lines → words → syllables, ms times, confidence, metadata. `convert` reads it back |
+| `lrc` | `<stem>.lrc` | `[mm:ss.xx]` per line |
+| `elrc` | `<stem>.enhanced.lrc` | Enhanced LRC (A2) with `<mm:ss.xx>` word/syllable tags |
+| `srt` | `<stem>.srt` | One cue per line |
+| `vtt` | `<stem>.vtt` | WebVTT, with `<hh:mm:ss.mmm>` word timing at `word` level |
+| `csv` | `<stem>.csv` | `start_time,end_time,lyrics` (`HH:MM:SS.mmm`); `--frames` adds `start_frame,end_frame` (`floor(seconds × fps)`, frame 0 = 0 s); one row per unit of `--level`; UTF-8 with BOM |
+
+```csv
+start_time,end_time,start_frame,end_frame,lyrics
+00:00:12.340,00:00:15.020,370,450,너를 처음 만난 날
+```
+
+## Models
+
+Models are downloaded on first use, never bundled, and verified against their SHA-256. They live in the OS data
+directory (`lyricq models path`; override with `LYRICQ_MODEL_DIR`). For offline machines, copy the model file into
+that directory. Model licenses: [MODELS.md](MODELS.md).
+
+## Exit codes
+
+`0` success · `1` error · `2` invalid arguments · `3` model not installed · `4` some songs failed (`batch`) ·
+`5` mean confidence below `--fail-under`
+
+## How it works
+
+Decode → 16 kHz mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
+semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
+jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
+→ interpolation inside voiced regions → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
+LyricQ only processes files on your machine and sends nothing anywhere except model downloads.

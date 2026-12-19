@@ -1,0 +1,29 @@
+# LyricQ — project guidelines
+
+Open-source lyrics timeline extractor (Rust core · CLI · planned Tauri GUI). Sibling project of MasterQ; intended home
+`emotionq-labs/lyricq`.
+
+## Project documents in `docs/` — read before starting work
+
+- `docs/PLAN.md` — the confirmed plan (scope, decisions, milestones).
+- `docs/ROADMAP.md` — what to do next. Pick items from it unless the owner asks for something else.
+- `docs/HISTORY.md` — what exists, why, M0 measurements and pitfalls. Read it before touching alignment.
+- Keep them current in the same PR: a finished roadmap item moves into `HISTORY.md` and is deleted from `ROADMAP.md`.
+- `docs/` is documentation only, excluded from releases (`.gitattributes` `export-ignore`); never put build inputs there.
+
+## Documentation must be bilingual (English + Korean)
+
+Every user-facing and development document exists as `<name>.md` + `<name>.ko.md`, cross-linked at the top, changed
+together in the same PR. CLI `--help`, runtime messages and code comments stay English. PR descriptions in both languages.
+
+## Workflow
+
+- Git flow + SemVer (`CONTRIBUTING.md`). PRs target `develop`.
+- Before pushing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+  Building needs CMake (whisper.cpp).
+- Changes that can affect timing: measure before/after with `examples/m0.rs` + `scripts/eval_lines.py` and record the
+  numbers in `docs/HISTORY.md`.
+- Licensing: `MIT OR Apache-2.0`. Default dependencies and default models must allow commercial use; anything else is
+  opt-in and listed in `MODELS.md`.
+- Never modify user audio or lyrics; outputs go to `lyrics/` (or `-o`). When testing on the owner's songs, write to a
+  scratch directory, never into their music folders.

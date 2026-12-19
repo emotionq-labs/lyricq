@@ -1,0 +1,617 @@
+//! End-to-end alignment: audio + lyrics → [`Timeline`].
+use crate::align::{self, vad::Vad, ProgressFn, RecToken, Recognizer, WordTime};
+use crate::audio::{self, Mono};
+use crate::error::{Error, Result};
+use crate::lyrics::Lyrics;
+use crate::text;
+use crate::timeline::{
+    AudioInfo, EngineInfo, Level, Line, Syllable, Timeline, Word, SCHEMA_VERSION,
+};
+use std::path::Path;
+use std::sync::Arc;
+
+/// Version of this library, recorded in every timeline.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Debug)]
+pub struct AlignOptions {
+    /// ISO 639-1 language code; `None` or `auto` guesses from the lyrics script and otherwise lets
+    /// the recognizer detect it.
+    pub language: Option<String>,
+    pub level: Level,
+    /// Pass the beginning of the lyrics to the recognizer as a prompt.
+    pub prompt: bool,
+    /// Shift every timestamp by this many milliseconds.
+    pub offset_ms: i64,
+}
+
+impl Default for AlignOptions {
+    fn default() -> Self {
+        Self {
+            language: None,
+            level: Level::Line,
+            prompt: true,
+            offset_ms: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Decode,
+    Recognize,
+    Align,
+}
+
+/// Progress callback: stage plus percentage within the stage.
+pub type StageProgress = Arc<dyn Fn(Stage, f32) + Send + Sync>;
+
+pub fn no_progress() -> StageProgress {
+    Arc::new(|_, _| {})
+}
+
+/// Language actually used: explicit code, or a guess from the lyrics script.
+pub fn resolve_language(opts: &AlignOptions, lyrics: &Lyrics) -> Option<String> {
+    match opts.language.as_deref() {
+        Some(l) if !l.is_empty() && !l.eq_ignore_ascii_case("auto") => Some(l.to_ascii_lowercase()),
+        _ => text::guess_language(&lyrics.plain_text()).map(str::to_string),
+    }
+}
+
+/// Opening lyrics used as a recognition prompt, kept well under whisper's prompt limit.
+pub fn prompt_text(lyrics: &Lyrics) -> String {
+    let plain = lyrics.plain_text().replace('\n', " ");
+    let cjk = text::guess_language(&plain).is_some();
+    let limit = if cjk { 100 } else { 350 };
+    let mut out = String::new();
+    for word in plain.split_whitespace() {
+        if out.chars().count() + word.chars().count() + 1 > limit {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// Decode `audio_path` and align `lyrics` to it.
+pub fn align_file(
+    audio_path: &Path,
+    lyrics: &Lyrics,
+    recognizer: &mut dyn Recognizer,
+    opts: &AlignOptions,
+    progress: StageProgress,
+) -> Result<Timeline> {
+    progress(Stage::Decode, 0.0);
+    let audio = audio::load_for_model(audio_path)?;
+    progress(Stage::Decode, 100.0);
+    let file = audio_path
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    align_audio(&audio, &file, lyrics, recognizer, opts, progress)
+}
+
+/// Align `lyrics` to already-decoded 16 kHz mono audio.
+pub fn align_audio(
+    audio: &Mono,
+    file_name: &str,
+    lyrics: &Lyrics,
+    recognizer: &mut dyn Recognizer,
+    opts: &AlignOptions,
+    progress: StageProgress,
+) -> Result<Timeline> {
+    if lyrics.lines.is_empty() {
+        return Err(Error::Lyrics("no lyric lines".into()));
+    }
+    let language = resolve_language(opts, lyrics);
+    let prompt = if opts.prompt {
+        prompt_text(lyrics)
+    } else {
+        String::new()
+    };
+    let words = Words::new(lyrics);
+    if words.text.is_empty() {
+        return Err(Error::Lyrics("lyrics contain no words".into()));
+    }
+    let p = progress.clone();
+    let rec_progress: ProgressFn = Arc::new(move |pct| p(Stage::Recognize, pct * 0.8));
+    let tokens = align::drop_collapsed(&recognizer.recognize(
+        &audio.samples,
+        language.as_deref(),
+        &prompt,
+        rec_progress,
+    )?);
+    debug_tokens("pass 1", &tokens);
+    let mut matched = words.match_tokens(&tokens, 0..words.text.len());
+
+    // Second pass: re-recognize just the audio between good anchors for runs of lines that
+    // found (almost) no match, e.g. a final chorus the first pass skipped or hallucinated over.
+    let duration = audio.duration_ms();
+    let runs = weak_line_runs(lyrics, &words, &matched);
+    for (ri, run) in runs.iter().enumerate() {
+        let (lo, hi) = words.window(run.clone(), &matched, duration);
+        if hi.saturating_sub(lo) < MIN_RETRY_WINDOW_MS {
+            continue;
+        }
+        let sr = audio.sample_rate as u64;
+        let (a, b) = (
+            (lo * sr / 1000) as usize,
+            ((hi * sr / 1000) as usize).min(audio.samples.len()),
+        );
+        let run_prompt = lyrics.lines[run.clone()]
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        // With the run's lyrics as prompt first; without it if that did not help (a prompt
+        // can also trigger repetition loops).
+        let prompts: Vec<&str> = if opts.prompt {
+            vec![run_prompt.as_str(), ""]
+        } else {
+            vec![""]
+        };
+        let word_range = words.range_of_lines(run.clone());
+        let count = |m: &[Option<WordTime>]| word_range.clone().filter(|&i| m[i].is_some()).count();
+        for prompt in prompts {
+            let base = 80.0 + 20.0 * ri as f32 / runs.len() as f32;
+            let p = progress.clone();
+            let retry_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
+            let mut retry = align::drop_collapsed(&recognizer.recognize(
+                &audio.samples[a..b],
+                language.as_deref(),
+                prompt,
+                retry_progress,
+            )?);
+            for t in &mut retry {
+                t.start_ms += lo;
+                t.end_ms += lo;
+            }
+            debug_tokens(
+                &format!(
+                    "retry lines {}-{} [{lo}-{hi} ms]{}",
+                    run.start + 1,
+                    run.end,
+                    if prompt.is_empty() { " no prompt" } else { "" }
+                ),
+                &retry,
+            );
+            let again = words.match_tokens(&retry, word_range.clone());
+            if count(&again) > count(&matched) {
+                for i in word_range.clone() {
+                    matched[i] = again[i];
+                }
+            }
+            // Good enough: most words of the run are matched now.
+            if count(&matched) * 4 >= word_range.len() * 3 {
+                break;
+            }
+        }
+    }
+    progress(Stage::Recognize, 100.0);
+
+    progress(Stage::Align, 0.0);
+    let vad = Vad::detect(&audio.samples, audio.sample_rate);
+    let engine = EngineInfo {
+        backend: recognizer.backend().to_string(),
+        model: recognizer.model(),
+        separation: false,
+        level: opts.level,
+        lyricq: VERSION.to_string(),
+    };
+    let tl = assemble(
+        lyrics,
+        &words,
+        matched,
+        &vad,
+        AudioInfo {
+            file: file_name.to_string(),
+            duration_ms: duration,
+        },
+        engine,
+        language,
+        opts,
+    )?;
+    progress(Stage::Align, 100.0);
+    Ok(tl)
+}
+
+/// Lyric words flattened across lines.
+struct Words {
+    text: Vec<String>,
+    line_of: Vec<usize>,
+    starts_line: Vec<bool>,
+}
+
+impl Words {
+    fn new(lyrics: &Lyrics) -> Self {
+        let (mut text, mut line_of, mut starts_line) = (Vec::new(), Vec::new(), Vec::new());
+        for (li, line) in lyrics.lines.iter().enumerate() {
+            for (k, w) in text::words(&line.text).into_iter().enumerate() {
+                text.push(w);
+                line_of.push(li);
+                starts_line.push(k == 0);
+            }
+        }
+        Self {
+            text,
+            line_of,
+            starts_line,
+        }
+    }
+
+    /// Word indices belonging to `lines`.
+    fn range_of_lines(&self, lines: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        let a = self.line_of.partition_point(|&l| l < lines.start);
+        let b = self.line_of.partition_point(|&l| l < lines.end);
+        a..b
+    }
+
+    /// Match `tokens` against the words in `range` only; other entries stay `None`.
+    fn match_tokens(
+        &self,
+        tokens: &[RecToken],
+        range: std::ops::Range<usize>,
+    ) -> Vec<Option<WordTime>> {
+        let mut out = vec![None; self.text.len()];
+        let sub = align::match_words(&self.text[range.clone()], tokens);
+        out[range.clone()].copy_from_slice(&sub);
+        align::reject_line_outliers(&self.text, &self.line_of, &mut out);
+        out
+    }
+
+    /// Audio window between the last matched word before `lines` and the first matched word after.
+    fn window(
+        &self,
+        lines: std::ops::Range<usize>,
+        matched: &[Option<WordTime>],
+        duration: u64,
+    ) -> (u64, u64) {
+        let r = self.range_of_lines(lines);
+        let lo = matched[..r.start]
+            .iter()
+            .rev()
+            .flatten()
+            .next()
+            .map_or(0, |t| t.end_ms);
+        let hi = matched[r.end..]
+            .iter()
+            .flatten()
+            .next()
+            .map_or(duration, |t| t.start_ms);
+        (lo, hi.max(lo))
+    }
+}
+
+/// With `LYRICQ_DEBUG_TOKENS=1`, print recognized tokens to stderr (development aid).
+fn debug_tokens(label: &str, tokens: &[RecToken]) {
+    if std::env::var_os("LYRICQ_DEBUG_TOKENS").is_some() {
+        eprintln!("--- {label}");
+        for t in tokens {
+            eprintln!(
+                "{:>8} {:>8} {:.2} {:?}",
+                t.start_ms, t.end_ms, t.prob, t.text
+            );
+        }
+    }
+}
+
+/// Gaps between words of the same line up to this length are closed.
+const LEGATO_GAP_MS: u64 = 1_000;
+
+/// Shortest audio window worth a second recognition pass.
+const MIN_RETRY_WINDOW_MS: u64 = 2_000;
+
+/// Line confidence below which a line is re-recognized in the second pass.
+const RETRY_BELOW: f32 = 0.5;
+
+/// Runs of consecutive lines whose confidence (character-weighted, unmatched words count as 0)
+/// is below [`RETRY_BELOW`].
+fn weak_line_runs(
+    lyrics: &Lyrics,
+    words: &Words,
+    matched: &[Option<WordTime>],
+) -> Vec<std::ops::Range<usize>> {
+    let weak: Vec<bool> = (0..lyrics.lines.len())
+        .map(|li| {
+            let r = words.range_of_lines(li..li + 1);
+            let total: usize = r.clone().map(|i| text::weight(&words.text[i])).sum();
+            let score: f32 = r
+                .filter_map(|i| {
+                    matched[i].map(|t| t.confidence * text::weight(&words.text[i]) as f32)
+                })
+                .sum();
+            total > 0 && score < RETRY_BELOW * total as f32
+        })
+        .collect();
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < weak.len() {
+        if weak[i] {
+            let s = i;
+            while i < weak.len() && weak[i] {
+                i += 1;
+            }
+            runs.push(s..i);
+        } else {
+            i += 1;
+        }
+    }
+    runs
+}
+
+/// Build the timeline from recognized tokens in a single pass. Pure function: no model or audio
+/// decoding needed.
+pub fn build_timeline(
+    lyrics: &Lyrics,
+    tokens: &[RecToken],
+    vad: &Vad,
+    audio: AudioInfo,
+    engine: EngineInfo,
+    language: Option<String>,
+    opts: &AlignOptions,
+) -> Result<Timeline> {
+    let words = Words::new(lyrics);
+    if words.text.is_empty() {
+        return Err(Error::Lyrics("lyrics contain no words".into()));
+    }
+    let matched = words.match_tokens(tokens, 0..words.text.len());
+    assemble(lyrics, &words, matched, vad, audio, engine, language, opts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble(
+    lyrics: &Lyrics,
+    w: &Words,
+    matched: Vec<Option<WordTime>>,
+    vad: &Vad,
+    audio: AudioInfo,
+    engine: EngineInfo,
+    language: Option<String>,
+    opts: &AlignOptions,
+) -> Result<Timeline> {
+    let duration = audio.duration_ms;
+    let (words, line_of, starts_line) = (&w.text, &w.line_of, &w.starts_line);
+    if matched.iter().all(Option::is_none) {
+        return Err(Error::Align(
+            "no recognized text matched the lyrics (wrong language, instrumental track, or lyrics for another song?)".into(),
+        ));
+    }
+    let mut times = align::fill_gaps(words, starts_line, &matched, vad, duration);
+    align::tidy(&mut times, vad, duration);
+    // Sung words run into each other: within a line, close small gaps so each word lasts until
+    // the next one starts (what karaoke highlighting expects).
+    for i in 0..times.len().saturating_sub(1) {
+        if line_of[i] == line_of[i + 1] {
+            let next = times[i + 1].start_ms;
+            if next > times[i].end_ms && next - times[i].end_ms <= LEGATO_GAP_MS {
+                times[i].end_ms = next;
+            }
+        }
+    }
+
+    let mut lines: Vec<Line> = Vec::with_capacity(lyrics.lines.len());
+    let mut wi = 0;
+    for (li, src) in lyrics.lines.iter().enumerate() {
+        let mut out_words = Vec::new();
+        let (mut conf_sum, mut conf_w) = (0.0f32, 0usize);
+        while wi < words.len() && line_of[wi] == li {
+            let t: WordTime = times[wi];
+            let wt = text::weight(&words[wi]);
+            conf_sum += t.confidence * wt as f32;
+            conf_w += wt;
+            let syllables = if opts.level == Level::Syllable {
+                split_syllables(&words[wi], t.start_ms, t.end_ms)
+            } else {
+                Vec::new()
+            };
+            out_words.push(Word {
+                text: words[wi].clone(),
+                start_ms: t.start_ms,
+                end_ms: t.end_ms,
+                confidence: round2(t.confidence),
+                syllables,
+            });
+            wi += 1;
+        }
+        let (start, end) = match (out_words.first(), out_words.last()) {
+            (Some(f), Some(l)) => (f.start_ms, l.end_ms),
+            _ => (0, 0),
+        };
+        lines.push(Line {
+            text: src.text.clone(),
+            start_ms: start,
+            end_ms: end,
+            confidence: round2(if conf_w == 0 {
+                0.0
+            } else {
+                conf_sum / conf_w as f32
+            }),
+            singer: src.singer.clone(),
+            backing: src.backing.clone(),
+            stanza: src.stanza,
+            words: out_words,
+        });
+    }
+    // Let each line linger briefly after its last word, without reaching the next line.
+    const TAIL_MS: u64 = 300;
+    for i in 0..lines.len() {
+        let next = lines.get(i + 1).map_or(duration, |l| l.start_ms);
+        let l = &mut lines[i];
+        l.end_ms = (l.end_ms + TAIL_MS)
+            .min(next.max(l.end_ms))
+            .min(duration.max(l.end_ms));
+    }
+
+    let mut tl = Timeline {
+        version: SCHEMA_VERSION,
+        audio,
+        language,
+        engine,
+        meta: lyrics.meta.clone(),
+        lines,
+    };
+    if opts.level == Level::Line {
+        tl.truncate_to(Level::Line);
+    }
+    tl.apply_offset(opts.offset_ms);
+    Ok(tl)
+}
+
+fn round2(x: f32) -> f32 {
+    (x * 100.0).round() / 100.0
+}
+
+/// Split a word span over its syllables, weighted by normalized character count.
+fn split_syllables(word: &str, start: u64, end: u64) -> Vec<Syllable> {
+    let syl = text::syllables(word);
+    if syl.len() <= 1 {
+        return Vec::new();
+    }
+    let weights: Vec<u64> = syl.iter().map(|s| text::weight(s) as u64).collect();
+    let total: u64 = weights.iter().sum::<u64>().max(1);
+    let span = end.saturating_sub(start);
+    let mut acc = 0u64;
+    syl.into_iter()
+        .zip(weights)
+        .map(|(text, w)| {
+            let s = start + span * acc / total;
+            acc += w;
+            let e = start + span * acc / total;
+            Syllable {
+                text,
+                start_ms: s,
+                end_ms: e,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyrics::{parse, LyricsFormat, ParseOptions};
+
+    fn tok(text: &str, s: u64, e: u64) -> RecToken {
+        RecToken {
+            text: text.into(),
+            start_ms: s,
+            end_ms: e,
+            prob: 0.9,
+        }
+    }
+
+    fn engine(level: Level) -> EngineInfo {
+        EngineInfo {
+            backend: "test".into(),
+            model: None,
+            separation: false,
+            level,
+            lyricq: VERSION.into(),
+        }
+    }
+
+    fn audio() -> AudioInfo {
+        AudioInfo {
+            file: "a.wav".into(),
+            duration_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn builds_lines_words_and_syllables() {
+        let lyrics = parse(
+            "너를 처음\n만난 날\n",
+            LyricsFormat::Txt,
+            ParseOptions::default(),
+        );
+        let toks = [
+            tok("너를", 1000, 1500),
+            tok(" 처음", 1600, 2200),
+            tok(" 만난", 5000, 5500),
+            tok(" 날", 5600, 6000),
+        ];
+        let opts = AlignOptions {
+            level: Level::Syllable,
+            ..Default::default()
+        };
+        let vad = Vad::all_voiced(20_000);
+        let tl = build_timeline(
+            &lyrics,
+            &toks,
+            &vad,
+            audio(),
+            engine(Level::Syllable),
+            Some("ko".into()),
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(tl.lines.len(), 2);
+        assert_eq!(tl.lines[0].start_ms, 1000);
+        assert_eq!(tl.lines[0].end_ms, 2500);
+        assert_eq!(tl.lines[1].start_ms, 5000);
+        assert_eq!(tl.lines[0].words[0].syllables.len(), 2);
+        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1000);
+        assert!(tl.lines[0].confidence > 0.8);
+        assert_eq!(tl.level(), Level::Syllable);
+    }
+
+    #[test]
+    fn line_level_drops_words_and_applies_offset() {
+        let lyrics = parse("hello world\n", LyricsFormat::Txt, ParseOptions::default());
+        let toks = [tok(" hello", 1000, 1400), tok(" world", 1500, 2000)];
+        let opts = AlignOptions {
+            offset_ms: -200,
+            ..Default::default()
+        };
+        let tl = build_timeline(
+            &lyrics,
+            &toks,
+            &Vad::all_voiced(20_000),
+            audio(),
+            engine(Level::Line),
+            None,
+            &opts,
+        )
+        .unwrap();
+        assert!(tl.lines[0].words.is_empty());
+        assert_eq!(tl.lines[0].start_ms, 800);
+    }
+
+    #[test]
+    fn nothing_matched_is_an_error() {
+        let lyrics = parse("hello world\n", LyricsFormat::Txt, ParseOptions::default());
+        let toks = [tok("zzz", 0, 100)];
+        let r = build_timeline(
+            &lyrics,
+            &toks,
+            &Vad::all_voiced(1000),
+            audio(),
+            engine(Level::Line),
+            None,
+            &AlignOptions::default(),
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn language_and_prompt() {
+        let lyrics = parse(
+            "너를 처음 만난 날\n",
+            LyricsFormat::Txt,
+            ParseOptions::default(),
+        );
+        assert_eq!(
+            resolve_language(&AlignOptions::default(), &lyrics).as_deref(),
+            Some("ko")
+        );
+        let en = AlignOptions {
+            language: Some("EN".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_language(&en, &lyrics).as_deref(), Some("en"));
+        assert_eq!(prompt_text(&lyrics), "너를 처음 만난 날");
+    }
+}

@@ -1,0 +1,4 @@
+# Keep development documents (plan, roadmap, history) out of GitHub's auto-generated
+# "Source code" archives and `git archive`.
+# Release binaries, installers and crates never include docs/: they are built from crates/ only.
+docs/ export-ignore
