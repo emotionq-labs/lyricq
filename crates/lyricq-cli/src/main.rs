@@ -156,7 +156,10 @@ struct AlignArgs {
     /// Do not pass the lyrics to the recognizer as a prompt.
     #[arg(long)]
     no_prompt: bool,
-    /// Skip vocal separation: recognize the full mix (faster; usually less accurate).
+    /// Separate the vocals before recognition [default with `--preset accurate`].
+    #[arg(long, conflicts_with = "no_separate")]
+    separate: bool,
+    /// Recognize the full mix without vocal separation [default with `--preset fast`].
     #[arg(long)]
     no_separate: bool,
     /// Use the GPU (Metal on macOS) if this build supports it. The default is the CPU.
@@ -349,10 +352,7 @@ fn download_with_progress(info: &models::ModelInfo, quiet: bool) -> Result<PathB
 fn load_recognizer(args: &AlignArgs) -> Result<lyricq_core::align::whisper::WhisperRecognizer> {
     let name = match &args.model {
         Some(m) => m.clone(),
-        None => Preset::parse(&args.preset)
-            .ok_or_else(|| anyhow!("unknown preset `{}` (fast, accurate)", args.preset))?
-            .model_name()
-            .to_string(),
+        None => preset(args)?.model_name().to_string(),
     };
     let info = models::find_or_err(&name)?;
     if info.kind != models::ModelKind::Whisper {
@@ -364,6 +364,22 @@ fn load_recognizer(args: &AlignArgs) -> Result<lyricq_core::align::whisper::Whis
         info.name,
         use_gpu(args.gpu, args.quiet),
     )?)
+}
+
+fn preset(args: &AlignArgs) -> Result<Preset> {
+    Preset::parse(&args.preset)
+        .ok_or_else(|| anyhow!("unknown preset `{}` (fast, accurate)", args.preset))
+}
+
+/// `--separate` / `--no-separate` when given, otherwise the preset's default.
+fn wants_separation(args: &AlignArgs) -> Result<bool> {
+    Ok(if args.separate {
+        true
+    } else if args.no_separate {
+        false
+    } else {
+        preset(args)?.separate()
+    })
 }
 
 /// Installed path of `info`, downloading it first when `--download` is given.
@@ -380,7 +396,7 @@ fn model_path(info: &models::ModelInfo, args: &AlignArgs) -> Result<PathBuf> {
 /// The vocal separator, unless `--no-separate` is given or this build has no separation.
 #[cfg(feature = "separate")]
 fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
-    if args.no_separate {
+    if !wants_separation(args)? {
         return Ok(None);
     }
     let info = models::find_or_err(models::SEPARATION_MODEL)?;
@@ -389,7 +405,12 @@ fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSepa
 }
 
 #[cfg(not(feature = "separate"))]
-fn load_separator(_args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+    if wants_separation(args)? && !args.quiet {
+        eprintln!(
+            "warning: this build has no vocal separation (feature `separate`); using the full mix"
+        );
+    }
     Ok(None)
 }
 

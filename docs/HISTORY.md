@@ -12,7 +12,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 |---|---|---|
 | 2026-12-19 | — | Plan written and confirmed (`docs/PLAN*.md`) |
 | 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
-| 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, on by default; onset snapping |
+| 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
 
 ## Architecture
 
@@ -33,7 +33,7 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 
 ### Alignment pipeline (v1 `whisper` backend)
 
-1. Decode. Unless `--no-separate`: resample to 44.1 kHz stereo and separate the vocals (below). Mix down to mono and
+1. Decode. With preset `accurate` or `--separate`: resample to 44.1 kHz stereo and separate the vocals (below). Mix down to mono and
    resample to 16 kHz.
    Every recognition window starts at its first voiced frame minus 1 s (energy VAD).
 2. Whisper (greedy, temperature 0) with DTW token timestamps; the opening lyrics (≤100 CJK / 350 Latin characters) are
@@ -87,8 +87,10 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   model keeps its own license, so none of them can be a default (MODELS.md).
 - **tract instead of onnxruntime (`ort`)**: pure Rust, no native library to ship or link per platform, CPU only.
   Speed is acceptable once chunks run in parallel. Revisit if a heavier model needs a GPU.
-- **Separation on by default** (plan decision): it lifted ±0.3 s on most configurations and stopped the
-  `large-v3-turbo` collapse on CPU (table below). `--no-separate` skips it; it costs ~6 s per 4-minute song.
+- **Separation follows the preset** (owner's decision, 2026-12-19, replacing the plan's "on by default"): `accurate`
+  separates, `fast` does not; `--separate` / `--no-separate` override. With `small` on CPU separation did not help on the
+  reference song (one line worse at ±0.5 s and ±1 s) and costs ~6 s per 4-minute song; with `large-v3-turbo` it was
+  both the most accurate result and the fix for the CPU repetition loop (table below).
 - **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
   mistaken for the voice.
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of

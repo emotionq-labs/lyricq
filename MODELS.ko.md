@@ -13,7 +13,7 @@ LyricQ 코드는 `MIT OR Apache-2.0`입니다. 모델은 따로 내려받으며 
 | `medium` | `ggml-medium-q5_0.bin` | 539 MB | MIT | 위와 같음 |
 | `large-v3-turbo` (프리셋 `accurate`) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | MIT | 위와 같음 |
 | `large-v3-turbo-f16` | `ggml-large-v3-turbo.bin` | 1625 MB | MIT | 위와 같음 |
-| `mdx-vocals` (보컬 분리, 기본) | `kuielab-mdx-net-vocals.onnx` | 30 MB | MIT | [kuielab/mdx-net-submission](https://github.com/kuielab/mdx-net-submission) (`onnx/vocals.onnx`, `leaderboard_B` 브랜치, 커밋 `18014d7` 고정), KUIELab MDX-Net(김민석·최우성·정재화·정순영) |
+| `mdx-vocals` (보컬 분리, 프리셋 `accurate`) | `kuielab-mdx-net-vocals.onnx` | 30 MB | MIT | [kuielab/mdx-net-submission](https://github.com/kuielab/mdx-net-submission) (`onnx/vocals.onnx`, `leaderboard_B` 브랜치, 커밋 `18014d7` 고정), KUIELab MDX-Net(김민석·최우성·정재화·정순영) |
 
 크기와 SHA-256은 `crates/lyricq-core/src/models.rs`에 고정되어 있고, 내려받을 때마다 검증합니다.
 

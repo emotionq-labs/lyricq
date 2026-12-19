@@ -112,7 +112,7 @@ pub const MODELS: &[ModelInfo] = &[
         size: 29_703_204,
         sha256: "9b7dcb9d878acb0f3e64ff3fd27750faae96577013f6d50f5996875bf4250713",
         license: "MIT",
-        description: "KUIELab MDX-Net vocals (ONNX). Vocal separation (default)",
+        description: "KUIELab MDX-Net vocals (ONNX). Vocal separation, preset `accurate`",
     },
 ];
 
@@ -137,6 +137,12 @@ impl Preset {
             Self::Fast => "small",
             Self::Accurate => "large-v3-turbo",
         }
+    }
+    /// Whether the preset separates the vocals before recognition. `fast` skips it (on the
+    /// reference song it did not improve `small`); `accurate` uses it (it made `large-v3-turbo`
+    /// both more accurate and robust against repetition loops).
+    pub fn separate(self) -> bool {
+        matches!(self, Self::Accurate)
     }
 }
 
@@ -279,6 +285,7 @@ mod tests {
         }
         assert!(find(Preset::Fast.model_name()).is_some());
         assert!(find(Preset::Accurate.model_name()).is_some());
+        assert!(!Preset::Fast.separate() && Preset::Accurate.separate());
         assert!(find_or_err("nope").is_err());
         assert_eq!(find(SEPARATION_MODEL).unwrap().kind, ModelKind::Separation);
     }

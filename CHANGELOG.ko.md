@@ -18,6 +18,6 @@
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`. 프리셋 `fast`(`small`)와
   `accurate`(`large-v3-turbo`), SHA-256 검증 모델 다운로드, 스크립트·CI용 종료 코드.
 - 기본은 CPU로 실행하고, `--features metal`로 빌드한 경우 `--gpu`로 GPU(Metal)를 선택.
-- 인식 전 보컬 분리를 기본으로 켬: KUIELab MDX-Net 보컬 모델(`mdx-vocals`, MIT, 30 MB)을 tract로 모든 코어에서 순수 Rust
-  실행, `--no-separate`로 건너뜀. 보컬 트랙에서는 줄 시작을 목소리 시작점에 맞춤.
+- 인식 전 보컬 분리: KUIELab MDX-Net 보컬 모델(`mdx-vocals`, MIT, 30 MB)을 tract로 모든 코어에서 순수 Rust 실행.
+  `--preset accurate`에서는 켜고 `fast`에서는 끄며, `--separate` / `--no-separate`로 바꿀 수 있음. 보컬 트랙에서는 줄 시작을 목소리 시작점에 맞춤.
 - 인식 창마다 앞쪽 무음을 건너뛰고, 두 번째 패스는 신뢰도 가중 점수가 가장 높은 결과를 유지.

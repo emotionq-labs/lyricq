@@ -31,14 +31,15 @@ Prebuilt binaries and installers will be published with the first release.
 ## Quick start
 
 ```bash
-lyricq models download small mdx-vocals            # once: 190 MB + 30 MB, SHA-256 verified
+lyricq models download small                       # once: 190 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
 lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
-Add `--download` to `align`/`batch` to fetch a missing model automatically.
+Add `--download` to `align`/`batch` to fetch a missing model automatically. For the best accuracy use
+`--preset accurate` (`large-v3-turbo` + vocal separation; models `large-v3-turbo` and `mdx-vocals`, 574 MB + 30 MB).
 
 ## Commands
 
@@ -57,9 +58,9 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically.
 | `--level` | `line` | `line`, `word` or `syllable` (Korean syllables, Japanese morae) |
 | `-f, --format` | `lrc` | Comma-separated: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | `lyrics/` next to the audio | Output folder. Source files are never modified |
-| `--preset` | `fast` | `fast` = `small` model, `accurate` = `large-v3-turbo` |
+| `--preset` | `fast` | `fast` = `small` model on the full mix; `accurate` = `large-v3-turbo` on separated vocals |
 | `--model` | — | Any recognition model from `lyricq models list` (overrides `--preset`) |
-| `--no-separate` | off | Skip vocal separation and recognize the full mix (faster, usually less accurate) |
+| `--separate` / `--no-separate` | by preset | Force vocal separation on or off (default: off with `fast`, on with `accurate`) |
 | `--parts` | off | Keep singer labels and backing vocals (see below) |
 | `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` to CSV |
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
@@ -113,7 +114,7 @@ that directory. Model licenses: [MODELS.md](MODELS.md).
 
 ## How it works
 
-Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `--no-separate` skips it) → 16 kHz
+Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; preset `accurate` or `--separate`) → 16 kHz
 mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
