@@ -13,9 +13,9 @@ into `HISTORY.md` and deleting it here, in the same pull request.
   within 1 s for ~95 % (target ≥95 % within 0.3 s). What is left: line starts 0.3–0.8 s late, and a few lines seconds
   off in highly repetitive sections.
 - **Tried and dropped** (numbers in `HISTORY.md`): a line-start offset, energy-rise snapping, spectral-flux snapping,
-  whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context.
-- **Next ideas:** a second, local alignment per line (short window around the line with the line as prompt, DTW of
-  that window only); voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
+  whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
+  re-alignment in a short window.
+- **Next ideas:** voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
   frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
 - **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
@@ -28,7 +28,8 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - Exists: `scripts/bench.py` + 8 reference songs (owner's, outside the repo). Still to do: Japanese songs, a reference
   for *Don't Skip Me*, JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
   (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
-  instrumental breaks: +40 % time with `fast`).
+  instrumental breaks: +40 % time with `fast`; packing gaps into one buffer was tried and loses accuracy — skipping
+  gaps the VAD marks as unvoiced on the vocal stem is the next thing to try).
 - Short CC-licensed regression clips in CI (needs a tiny model download in CI or a cached model).
 
 ## 2. GUI (M3)

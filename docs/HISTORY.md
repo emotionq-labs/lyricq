@@ -168,6 +168,18 @@ repository. `fast` on CPU, `accurate` on Metal. Line start ≤0.3 s / ≤0.5 s /
 | gap pass with 1.5 s context | 79.9 / 89.8 / 94.3 % | — | 60.3 / 65.4 / 71.8 % |
 | **final: gap pass + single-segment windows** | **80.9 / 90.4 / 94.9 %** | **83.0 / 91.4 / 95.5 %** | 65.4 / 69.2 / 75.6 % |
 
+Later experiments on the same benchmark, both dropped:
+
+| Experiment | `fast` | `accurate` | Time (`fast`) |
+|---|---|---|---|
+| per-line local re-alignment: 4 s window around each line start, line as prompt, onset taken from it | 78.9 / 89.8 / 95.1 % | — | 439 s |
+| same, average of both onsets | 80.1 / 90.8 / 95.1 % | — | 431 s |
+| gap pass packed into ≤30 s buffers joined by 1 s silence | 78.3 / 87.9 / 92.0 % | 82.4 / 91.0 / 94.1 % | 152 s |
+
+A short window does not make whisper's DTW onset sharper; it only costs 2.6× time. Packed gaps lose the context
+whisper needs: *Works On My Machine* fell back to the pre-gap-pass level (±1 s 57.7 %) and *마지막 사진* `accurate`
+dropped from 96.4 % to 85.7 % within 1 s, for a 10 % time saving.
+
 Per song (final, `fast`, ≤0.3 s): 75.0, 75.0, 78.6, 89.5, 90.5, 86.0, 91.8, 65.4 %. Total time for the 8 songs: 167 s
 `fast` (was 118 s: the gap pass re-recognizes instrumental breaks too), 198 s `accurate`.
 
