@@ -8,10 +8,17 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const WHISPER_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+/// KUIELab MDX-Net vocals model from `kuielab/mdx-net-submission` (MIT), pinned to a commit.
+const KUIELAB_VOCALS_URL: &str = "https://media.githubusercontent.com/media/kuielab/mdx-net-submission/18014d705e18f222e53c7d049a0994a27c1c41be/onnx/vocals.onnx";
+
+/// Name of the default vocal separation model.
+pub const SEPARATION_MODEL: &str = "mdx-vocals";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelKind {
     Whisper,
+    /// Vocal separation (ONNX).
+    Separation,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -30,6 +37,7 @@ impl ModelInfo {
     pub fn url(&self) -> String {
         match self.kind {
             ModelKind::Whisper => format!("{WHISPER_BASE_URL}{}", self.file),
+            ModelKind::Separation => KUIELAB_VOCALS_URL.to_string(),
         }
     }
     /// Local path where this model is (or would be) stored.
@@ -97,6 +105,15 @@ pub const MODELS: &[ModelInfo] = &[
         license: "MIT",
         description: "Whisper large-v3-turbo (f16, unquantized)",
     },
+    ModelInfo {
+        name: SEPARATION_MODEL,
+        kind: ModelKind::Separation,
+        file: "kuielab-mdx-net-vocals.onnx",
+        size: 29_703_204,
+        sha256: "9b7dcb9d878acb0f3e64ff3fd27750faae96577013f6d50f5996875bf4250713",
+        license: "MIT",
+        description: "KUIELab MDX-Net vocals (ONNX). Vocal separation, preset `accurate`",
+    },
 ];
 
 /// Quality presets (`--preset`).
@@ -120,6 +137,12 @@ impl Preset {
             Self::Fast => "small",
             Self::Accurate => "large-v3-turbo",
         }
+    }
+    /// Whether the preset separates the vocals before recognition. `fast` skips it (on the
+    /// reference song it did not improve `small`); `accurate` uses it (it made `large-v3-turbo`
+    /// both more accurate and robust against repetition loops).
+    pub fn separate(self) -> bool {
+        matches!(self, Self::Accurate)
     }
 }
 
@@ -256,11 +279,15 @@ mod tests {
         for m in MODELS {
             assert_eq!(m.sha256.len(), 64, "{}", m.name);
             assert!(m.size > 0);
-            assert!(m.url().ends_with(m.file));
+            if m.kind == ModelKind::Whisper {
+                assert!(m.url().ends_with(m.file));
+            }
         }
         assert!(find(Preset::Fast.model_name()).is_some());
         assert!(find(Preset::Accurate.model_name()).is_some());
+        assert!(!Preset::Fast.separate() && Preset::Accurate.separate());
         assert!(find_or_err("nope").is_err());
+        assert_eq!(find(SEPARATION_MODEL).unwrap().kind, ModelKind::Separation);
     }
 
     #[test]

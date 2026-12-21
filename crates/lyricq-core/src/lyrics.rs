@@ -2,7 +2,8 @@
 //!
 //! Every format is reduced to the same [`Lyrics`] structure: ordered lines of sung text plus
 //! optional metadata. Section headers (`[Chorus]`, Markdown headings), repeat markers (`(x2)`)
-//! and timestamps are never part of the sung text.
+//! and timestamps are never part of the sung text; neither are lines that are only a performance
+//! note in parentheses (`(Duet)`, `(soft piano)`).
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -43,6 +44,9 @@ pub struct LyricLine {
 pub struct Lyrics {
     pub meta: LyricsMeta,
     pub lines: Vec<LyricLine>,
+    /// Parenthesized lines left out as performance notes, e.g. `(Duet)`; shown to the user, since
+    /// telling a note from a sung line is a guess.
+    pub skipped: Vec<String>,
 }
 
 impl Lyrics {
@@ -183,6 +187,17 @@ impl Builder {
                 return;
             }
         }
+        // `[Chorus] (Duet)`: a header with a remark, whatever the remark says.
+        if let Some((tag, rest)) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+            if !is_singer_tag(tag) && whole_paren(rest.trim()).is_some() {
+                self.set_section(tag);
+                return;
+            }
+        }
+        if whole_paren(line).is_some_and(is_performance_note) {
+            self.out.skipped.push(line.to_string());
+            return;
+        }
         let line = strip_repeat_marker(line);
         let (singer, rest) = split_singer(line, self.opts.parts);
         let (text, backing) = if self.opts.parts {
@@ -231,6 +246,133 @@ impl Builder {
 fn whole_bracket(line: &str) -> Option<&str> {
     let inner = line.strip_prefix('[')?.strip_suffix(']')?;
     (!inner.contains(['[', ']'])).then_some(inner)
+}
+
+/// `(Duet)` → `Duet` when the whole line is one parenthesized group.
+fn whole_paren(line: &str) -> Option<&str> {
+    let inner = line
+        .strip_prefix(['(', '（'])?
+        .strip_suffix([')', '）'])?
+        .trim();
+    (!inner.contains(['(', ')', '（', '）'])).then_some(inner)
+}
+
+/// Section and singer names that make a parenthesized line a note when they open it.
+const NOTE_LABELS: &[&str] = &[
+    "intro",
+    "outro",
+    "verse",
+    "chorus",
+    "pre-chorus",
+    "prechorus",
+    "post-chorus",
+    "refrain",
+    "bridge",
+    "interlude",
+    "instrumental",
+    "male",
+    "female",
+    "duet",
+    "ad-lib",
+    "ad-libs",
+    "adlib",
+    "adlibs",
+    "spoken",
+    "narration",
+    "간주",
+    "전주",
+    "후주",
+    "후렴",
+    "남",
+    "여",
+    "남자",
+    "여자",
+    "듀엣",
+    "혼성",
+    "합창",
+    "내레이션",
+    "나레이션",
+    "애드리브",
+    "애드립",
+];
+
+/// Words that may follow a label without punctuation: `(Instrumental only)`, `(Outro Rap)`.
+const NOTE_FOLLOWERS: &[&str] = &[
+    "only", "break", "solo", "rap", "fade", "part", "vocal", "vocals",
+];
+
+/// Production terms that hardly ever occur in sung parentheses. Words that do (`beat`, `bass`,
+/// `voice`, `drop`) are left out on purpose: dropping a sung line is worse than keeping a note.
+const NOTE_TERMS_EN: &[&str] = &[
+    "instrumental",
+    "piano",
+    "guitar",
+    "saxophone",
+    "synth",
+    "synths",
+    "lo-fi",
+    "lofi",
+    "autotune",
+    "auto-tune",
+    "arpeggio",
+    "bpm",
+];
+const NOTE_TERMS_CJK: &[&str] = &[
+    "피아노",
+    "신스",
+    "브라스",
+    "색소폰",
+    "오케스트라",
+    "스트링",
+    "현악기",
+    "관악기",
+    "타악기",
+    "아르페지오",
+    "리스폰스",
+    "사운드",
+    "재즈 기타",
+    "어쿠스틱 기타",
+    "일렉 기타",
+];
+
+/// Whether a parenthesized line describes the performance instead of being sung.
+fn is_performance_note(inner: &str) -> bool {
+    let lower = inner.to_lowercase();
+    if NOTE_TERMS_CJK.iter().any(|t| lower.contains(t)) {
+        return true;
+    }
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric() && c != '-')
+            .filter(|w| w.chars().any(char::is_alphanumeric))
+            .map(str::to_string)
+            .collect()
+    };
+    if words(&lower)
+        .iter()
+        .any(|w| NOTE_TERMS_EN.contains(&w.as_str()))
+    {
+        return true;
+    }
+    // A label counts only when nothing sung-looking follows: `(Verse 1 - rap)`, not
+    // `(bridge over the river)`.
+    NOTE_LABELS.iter().any(|label| {
+        let Some(rest) = lower.strip_prefix(label) else {
+            return false;
+        };
+        let after = rest.trim_start();
+        match after.chars().next() {
+            None => true,
+            Some(c) if c.is_alphanumeric() => {
+                rest.len() != after.len()
+                    && (c.is_ascii_digit()
+                        || words(after).first().is_some_and(|w| {
+                            NOTE_FOLLOWERS.contains(&w.as_str())
+                                || NOTE_LABELS.contains(&w.as_str())
+                        }))
+            }
+            Some(c) => "-–—:/,+&|.".contains(c),
+        }
+    })
 }
 
 fn is_singer_tag(tag: &str) -> bool {
@@ -589,6 +731,57 @@ mod tests {
         assert_eq!(l.lines[0].stanza, 0);
         assert_eq!(l.lines[2].stanza, 1);
         assert_eq!(l.lines[2].section.as_deref(), Some("Chorus"));
+    }
+
+    #[test]
+    fn performance_notes_are_skipped_but_sung_parentheses_stay() {
+        let notes = [
+            "(Male)",
+            "(Duet – Soft Harmony)",
+            "(Ad-lib)",
+            "(Ad-libs)",
+            "(Instrumental only)",
+            "(Acoustic Guitar)",
+            "(Verse 1 - 랩 시작, 낮은 톤)",
+            "(Outro Rap / Spoken Word)",
+            "(Pre-Chorus - 멜로디 고조)",
+            "(혼성 spoken)",
+            "(Only piano, very soft)",
+            "(Lo-fi beat, tape wobble)",
+            "(피아노 최소 편성)",
+            "(콜 앤 리스폰스)",
+            "（간주）",
+        ];
+        let sung = [
+            "(야옹~ 야옹~)",
+            "(hey, wait!)",
+            "(oh shine on, shine on, my boy)",
+            "(no thoughts)",
+            "(feel the beat)",
+            "(your voice)",
+            "(bridge over the river)",
+            "(여기까지 왔어)",
+            "(남아 있는 마음)",
+            "(ooh) piano man (ooh)",
+        ];
+        let src = [&notes[..], &sung[..]].concat().join("\n");
+        let l = parse(&src, LyricsFormat::Txt, ParseOptions::default());
+        assert_eq!(l.skipped, notes);
+        assert_eq!(texts(&l), sung);
+        let h = parse(
+            "[Chorus] (Duet)\nhello\n[F] (ooh)\n",
+            LyricsFormat::Txt,
+            ParseOptions::default(),
+        );
+        assert_eq!(texts(&h), ["hello", "(ooh)"]);
+        assert_eq!(h.lines[0].section.as_deref(), Some("Chorus"));
+        // In parts mode a note must not become the previous line's backing vocal either.
+        let p = parse(
+            "hello\n(Duet)\n(yeah)\n",
+            LyricsFormat::Txt,
+            ParseOptions { parts: true },
+        );
+        assert_eq!(p.lines[0].backing.as_deref(), Some("yeah"));
     }
 
     #[test]

@@ -1,0 +1,135 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  # Build (but never publish) everything when the packaging itself changes, so a broken bundle step is
+  # found in a pull request instead of after a tag has been pushed.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
+      - scripts/bundle_gui.py
+      - scripts/update_manifest.py
+      - crates/lyricq-gui/tauri.conf.json
+      - crates/lyricq-gui/tauri.bundle.conf.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux builds on the oldest runner that ships WebKitGTK 4.1 (needed by the Tauri GUI): binaries
+          # link against the glibc of the build machine, so a newer runner would exclude older distros.
+          - { os: ubuntu-22.04, kind: linux, target: x86_64-unknown-linux-gnu, bundles: "appimage,deb" }
+          - { os: macos-15, kind: macos, target: universal-apple-darwin, bundles: "app,dmg", flags: --metal }
+          - { os: windows-latest, kind: windows, target: x86_64-pc-windows-msvc, bundles: "nsis,msi" }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_CLI_VERSION: 2.13.1
+      MACOSX_DEPLOYMENT_TARGET: "11.0" # same as minimumSystemVersion in tauri.conf.json
+      # By default whisper.cpp is tuned for the CPU of the build machine and may crash on another one, or
+      # (Intel Mac, cross-compiled) uses no vector instructions at all. Fix the baseline instead: x86-64
+      # with AVX2 (2013 and later) and Apple M1. whisper-rs-sys hands these variables to CMake.
+      GGML_NATIVE: "OFF"
+      GGML_SSE42: "ON"
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_BMI2: "ON"
+      GGML_FMA: "ON"
+      GGML_F16C: "ON"
+      GGML_CPU_ARM_ARCH: armv8.4-a+fp16
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.kind == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - name: Resolve release name
+        shell: bash
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"; exit 1
+          fi
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+      - name: Link the C and C++ runtimes statically
+        # whisper.cpp is C++: otherwise the programs need the Visual C++ redistributable.
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - name: Install Linux GUI dependencies
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      - name: Cache tauri-cli
+        id: tauri-cli-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-tauri${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: tauri-cli-${{ env.TAURI_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Install tauri-cli
+        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+      - name: Build
+        shell: bash
+        env:
+          # Key for in-app updates (not an OS certificate). Pull requests from forks do not get it.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            [ "$GITHUB_REF_TYPE" != "tag" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; }
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: building without in-app update files"
+          fi
+          bundles="${{ matrix.bundles }}"
+          # MSI cannot carry a pre-release version (1.0.0-rc.1), so only stable versions get one.
+          case "$RELEASE_TAG" in v*-*) bundles="${bundles/,msi/}" ;; esac
+          py=python3; command -v python3 > /dev/null || py=python
+          "$py" scripts/bundle_gui.py ${{ matrix.flags }} --target ${{ matrix.target }} -- --bundles "$bundles"
+      - name: Package
+        shell: bash
+        run: .github/scripts/package.sh "$RELEASE_TAG" ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lyricq-${{ matrix.kind }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    # Pull-request runs only prove that everything builds; nothing is published.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: lyricq-*
+          merge-multiple: true
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          extract() { awk -v v="$version" 'index($0, "## [" v "]") == 1 {f=1; next} /^## \[/ {f=0} f' "$1"; }
+          for f in CHANGELOG.md CHANGELOG.ko.md; do
+            [ -n "$(extract $f)" ] || { echo "::error::no entry for $version in $f"; exit 1; }
+          done
+          { echo "## English"; extract CHANGELOG.md; echo; echo "---"; echo; echo "## 한국어"; extract CHANGELOG.ko.md; } > notes.md
+          .github/scripts/latest-json.sh "$GITHUB_REF_NAME" dist
+          pre=""
+          case "$version" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "LyricQ $version" --notes-file notes.md $pre

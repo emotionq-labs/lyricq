@@ -29,7 +29,13 @@ LyricQ는 **Git flow**와 **Semantic Versioning**을 따릅니다.
 1. 시작: `git checkout -b release/X.Y.Z develop` 후 push.
 2. 릴리스 브랜치에서: 워크스페이스 `Cargo.toml`의 `version` 올리기, `CHANGELOG.md`/`CHANGELOG.ko.md` 갱신, 릴리스를 막는 버그만 수정.
 3. 종료: `release/X.Y.Z`를 `main`에 병합(merge commit) → `main`에 `vX.Y.Z` 태그 → `main`을 `develop`에 다시 병합 → 릴리스 브랜치 삭제.
-4. 태그에서 GitHub Release를 만듭니다.
+4. 태그를 push하면 `.github/workflows/release.yml`이 CLI 압축 파일과 앱 설치 파일을 빌드하고, 업데이트 패키지에 서명한 뒤, 두
+   언어의 changelog 항목으로 GitHub Release를 게시합니다. 태그는 `version`과 같아야 합니다.
+5. `latest.json`이 첨부되었는지 확인합니다. 설치된 앱은 이 파일로 새 버전을 찾습니다.
+
+업데이트 패키지는 `tauri.conf.json`의 `plugins.updater.pubkey`와 짝인 키로 서명합니다(저장소 secret `TAURI_SIGNING_PRIVATE_KEY`,
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). 설치된 앱은 이 키만 받아들이므로 절대 바꾸지 말고, GitHub는 secret을 다시 보여 주지
+않으므로 GitHub 밖에 백업해 두세요. 패키징을 바꾸는 pull request에서는 게시하지 않고 같은 빌드만 실행합니다.
 
 ## 핫픽스
 
@@ -61,10 +67,11 @@ cargo test --workspace
 ## 정렬 작업
 
 정렬 로직은 `lyricq-core`(`align/`, `pipeline.rs`)에 있고, CLI는 인자를 해석하고 파일을 쓰기만 합니다. 빌드에는 CMake와
-C/C++ 툴체인(whisper.cpp)이 필요합니다. 타이밍에 영향을 줄 수 있는 변경은 권리를 가진 곡으로 `examples/m0.rs`와
-`scripts/eval_lines.py`를 써서 변경 전후를 측정하고, 그 수치를 pull request와 `docs/HISTORY.ko.md`에 적습니다.
+C/C++ 툴체인(whisper.cpp)이 필요합니다. 타이밍에 영향을 줄 수 있는 변경은 권리를 가진 곡으로 `scripts/bench.py`(곡 하나는
+`examples/m0.rs` + `scripts/eval_lines.py`)를 써서 변경 전후를 측정하고, 그 수치를 pull request와 `docs/HISTORY.ko.md`에 적습니다.
 권리가 없는 음원은 커밋하지 않습니다.
 
-GUI(`crates/lyricq-gui`, Tauri 2, MasterQ처럼 순수 HTML/JS/CSS 프런트엔드)는 예정되어 있습니다. `docs/ROADMAP.ko.md`를 참고하세요.
+GUI(`crates/lyricq-gui`, Tauri 2, MasterQ처럼 순수 HTML/JS/CSS 프런트엔드)는 로직을 `src/ops.rs`에 두고(Tauri 없이 테스트),
+`src/lib.rs`는 명령 연결만 합니다. Linux에서 워크스페이스를 빌드하려면 WebKitGTK(`libwebkit2gtk-4.1-dev`, `.github/workflows/ci.yml` 참고)가 필요합니다.
 
 기여하면 기여물이 MIT OR Apache-2.0 이중 라이선스로 제공되는 데 동의한 것으로 봅니다.

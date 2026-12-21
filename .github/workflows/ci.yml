@@ -15,6 +15,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      # The GUI crate (Tauri) is part of the workspace; WebKitGTK is needed to build it on Linux.
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
       # whisper.cpp is built by whisper-rs-sys with CMake (preinstalled on GitHub-hosted runners).
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }

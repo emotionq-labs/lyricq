@@ -12,7 +12,7 @@ pub enum Error {
     Format(String),
     #[error("model error: {0}")]
     Model(String),
-    #[error("model not installed: {0} (run `lyricq models download {0}`)")]
+    #[error("model not installed: {0} (run `lyricq models download {0}` or add --download)")]
     ModelMissing(String),
     #[error("alignment error: {0}")]
     Align(String),

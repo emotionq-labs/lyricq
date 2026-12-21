@@ -2,19 +2,26 @@
 
 **English** · [한국어](ROADMAP.ko.md)
 
-State as of **2026-12-19** (unreleased `0.1.0`: M0 + M1 CLI MVP). Read [HISTORY.md](HISTORY.md) first for what exists
+State as of **2026-12-22** (`0.1.0`: CLI and GUI editor). Read [HISTORY.md](HISTORY.md) first for what exists
 and why. Within each group, higher items come first; no item promises a version. Finishing an item means moving it
 into `HISTORY.md` and deleting it here, in the same pull request.
 
 ## 1. Accuracy (M2)
 
-### R1. Vocal separation
-- **Why:** the accompaniment is the main remaining error source; M0 line accuracy without it is 75 % within 0.3 s
-  (target ≥95 %). VAD-based interpolation and word-end trimming also only work on vocals.
-- **How:** UVR MDX-Net vocal model (ONNX) through `ort`, on by default, `--no-separate` to disable. Confirm the license in
-  `TRvlvr/model_repo` before adding it to `models.rs` and `MODELS.md`; compare 2–3 MDX vocal models; verify `ort`
-  linking on macOS, Windows and Linux. Run the recognizer and the VAD on the vocal stem.
-- **Done when:** the M0 song improves at ≤0.3 s, total time stays under the performance target, numbers in `HISTORY.md`.
+### R1. Line starts inside continuous singing
+- **Why:** on the 8-song benchmark line starts are within 0.3 s for 81 % (`fast`) / 83 % (`accurate`) of lines,
+  within 1 s for ~95 % (target ≥95 % within 0.3 s). What is left: line starts 0.3–0.8 s late, and a few lines seconds
+  off in highly repetitive sections.
+- **2026-12-21:** every time moved +200 ms so lines start on the voice (*Don't Skip Me*: median error 0.21 → 0.06 s). The
+  figures above predate it; the older references start lines before the voice and need re-timing to the same rule.
+- **Tried and dropped** (numbers in `HISTORY.md`): energy-rise snapping, spectral-flux snapping,
+  whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
+  re-alignment in a short window.
+- **Status:** plateau with the whisper backend (analysis in `HISTORY.md`: misses are spread just outside ±0.3 s and
+  mostly high-confidence). Paused until the CTC backend exists.
+- **Remaining ideas:** voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
+  frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
+- **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
 ### R2. Word and syllable precision
 - Acoustic syllable split (energy/pitch change points) instead of character-weight split; better last-word-of-line ends.
@@ -22,26 +29,27 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Done when:** a word-level reference exists for at least one song and word MAE is reported.
 
 ### R3. Benchmark set and harness
-- More reference songs (Korean, Japanese, English; rights confirmed), a `lyricq-bench` harness replacing
-  `examples/m0.rs` + `scripts/eval_lines.py`, JamendoLyrics MultiLang once its license is confirmed, results in
-  `docs/BENCHMARK.md` (+ `.ko.md`). Re-check the −400 ms DTW correction on the larger set.
+- Exists: `scripts/bench.py` + 8 reference songs (owner's, outside the repo). Still to do: Japanese songs, a reference
+  for *Don't Skip Me*, JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
+  (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
+  instrumental breaks: +40 % time with `fast`; packing gaps into one buffer loses accuracy; skipping unvoiced gaps
+  works only on the vocal stem — the full mix needs a vocal-presence detector that ignores the band).
 - Short CC-licensed regression clips in CI (needs a tiny model download in CI or a cached model).
 
 ## 2. GUI (M3)
 
 ### R4. Tauri editor
-- `crates/lyricq-gui` (Tauri 2, plain HTML/JS/CSS like MasterQ, reuse its `theme.js`): load → align with progress →
-  editor (waveform, karaoke highlight, drag boundaries, tap-sync, low-confidence highlight, undo, save JSON) → export
-  (CSV *Add frame columns* + fps). *Fast*/*Accurate* buttons; install the CLI from the GUI.
-- **Done when:** one song is finished in under 5 minutes with auto-align + correction.
+- First version exists (see `HISTORY.md`): load → align with progress → waveform editor (karaoke line, edge drag,
+  tap-sync, nudge, word mode, low-confidence marks, undo, save JSON) → export with CSV frame columns.
+- Still to do: drive the real window on the owner's songs and fix what feels slow;
+  try the CLI install on Windows and Linux (only macOS was run); a release bundle once R5 exists.
+- **Done when:** one song is finished in under 5 minutes with auto-align + correction (owner's test).
 
 ## 3. Release and distribution (M4)
 
-### R5. Repository and release
-- Create `emotionq-labs/lyricq` (owner's decision), protect `main`/`develop`, enable the three CI checks and
-  `branch-policy`.
-- Release workflow based on MasterQ's: CLI binaries (macOS arm64/x64 with Metal, Windows, Linux) and Tauri installers,
-  release notes from both changelogs. Local (ad-hoc) signing first.
+### R5. Release
+- Run the downloaded `0.1.0` app and CLI on real Windows and Linux machines and on an Intel Mac, GPU option included.
+- After the second release: update an installed copy from the first one on each system; only macOS was tried, locally.
 - Homebrew tap (formula + cask), crates.io (`lyricq-core`, `lyricq-cli`), later winget/Scoop.
 
 ### R6. Developer ID signing and notarization, Windows code signing

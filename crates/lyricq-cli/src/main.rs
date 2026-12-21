@@ -111,7 +111,7 @@ struct WriteArgs {
     /// Include singer labels ([F], [M], Name:) and backing vocals in the output.
     #[arg(long)]
     parts: bool,
-    /// Add start_frame,end_frame columns to CSV output.
+    /// Add start_frame,end_frame columns (MM:SS.FF) to CSV output.
     #[arg(long)]
     frames: bool,
     /// Frame rate for --frames.
@@ -156,9 +156,15 @@ struct AlignArgs {
     /// Do not pass the lyrics to the recognizer as a prompt.
     #[arg(long)]
     no_prompt: bool,
-    /// Run on the CPU even when a GPU build is available.
+    /// Separate the vocals before recognition [default with `--preset accurate`].
+    #[arg(long, conflicts_with = "no_separate")]
+    separate: bool,
+    /// Recognize the full mix without vocal separation [default with `--preset fast`].
     #[arg(long)]
-    cpu: bool,
+    no_separate: bool,
+    /// Use the GPU (Metal on macOS) if this build supports it. The default is the CPU.
+    #[arg(long)]
+    gpu: bool,
     /// Overwrite existing output files.
     #[arg(long)]
     overwrite: bool,
@@ -299,6 +305,7 @@ fn progress_printer(enabled: bool, label: String) -> StageProgress {
         }
         let name = match stage {
             Stage::Decode => "decoding",
+            Stage::Separate => "separating vocals",
             Stage::Recognize => "recognizing",
             Stage::Align => "aligning",
         };
@@ -345,22 +352,79 @@ fn download_with_progress(info: &models::ModelInfo, quiet: bool) -> Result<PathB
 fn load_recognizer(args: &AlignArgs) -> Result<lyricq_core::align::whisper::WhisperRecognizer> {
     let name = match &args.model {
         Some(m) => m.clone(),
-        None => Preset::parse(&args.preset)
-            .ok_or_else(|| anyhow!("unknown preset `{}` (fast, accurate)", args.preset))?
-            .model_name()
-            .to_string(),
+        None => preset(args)?.model_name().to_string(),
     };
     let info = models::find_or_err(&name)?;
-    let path = match models::installed_path(info) {
-        Ok(p) => p,
-        Err(lyricq_core::Error::ModelMissing(_)) if args.download => {
-            download_with_progress(info, args.quiet)?
-        }
-        Err(e) => return Err(e.into()),
-    };
+    if info.kind != models::ModelKind::Whisper {
+        bail!("`{}` is not a recognition model", info.name);
+    }
+    let path = model_path(info, args)?;
     Ok(lyricq_core::align::whisper::WhisperRecognizer::load(
-        &path, info.name, !args.cpu,
+        &path,
+        info.name,
+        use_gpu(args.gpu, args.quiet),
     )?)
+}
+
+fn preset(args: &AlignArgs) -> Result<Preset> {
+    Preset::parse(&args.preset)
+        .ok_or_else(|| anyhow!("unknown preset `{}` (fast, accurate)", args.preset))
+}
+
+/// `--separate` / `--no-separate` when given, otherwise the preset's default.
+fn wants_separation(args: &AlignArgs) -> Result<bool> {
+    Ok(if args.separate {
+        true
+    } else if args.no_separate {
+        false
+    } else {
+        preset(args)?.separate()
+    })
+}
+
+/// Installed path of `info`, downloading it first when `--download` is given.
+fn model_path(info: &models::ModelInfo, args: &AlignArgs) -> Result<PathBuf> {
+    match models::installed_path(info) {
+        Ok(p) => Ok(p),
+        Err(lyricq_core::Error::ModelMissing(_)) if args.download => {
+            download_with_progress(info, args.quiet)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The vocal separator, unless `--no-separate` is given or this build has no separation.
+#[cfg(feature = "separate")]
+fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+    if !wants_separation(args)? {
+        return Ok(None);
+    }
+    let info = models::find_or_err(models::SEPARATION_MODEL)?;
+    let sep = lyricq_core::separate::Separator::load(&model_path(info, args)?)?;
+    Ok(Some(Box::new(sep)))
+}
+
+#[cfg(not(feature = "separate"))]
+fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
+    if wants_separation(args)? && !args.quiet {
+        eprintln!(
+            "warning: this build has no vocal separation (feature `separate`); using the full mix"
+        );
+    }
+    Ok(None)
+}
+
+/// True when this binary was built with GPU support (`--features metal`).
+const GPU_BUILD: bool = cfg!(feature = "metal");
+
+/// Whether to run on the GPU: only when asked for and compiled in. Warns when it is not available.
+fn use_gpu(requested: bool, quiet: bool) -> bool {
+    if requested && !GPU_BUILD && !quiet {
+        eprintln!(
+            "warning: this build has no GPU support (build with --features metal); using the CPU"
+        );
+    }
+    requested && GPU_BUILD
 }
 
 #[cfg(not(feature = "whisper"))]
@@ -381,6 +445,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
         level,
         prompt: !args.no_prompt,
         offset_ms: args.offset,
+        vocals_only: false,
     };
     let out_dir = |audio: &Path| {
         args.out
@@ -405,6 +470,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
         }
     }
 
+    let separator = load_separator(args)?;
     let mut rec = load_recognizer(args)?;
     let mut summaries = Vec::new();
     let mut failures = 0usize;
@@ -416,12 +482,13 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
             stem(audio)
         };
         let started = Instant::now();
-        let result = (|| -> Result<(Timeline, Vec<PathBuf>)> {
+        let result = (|| -> Result<(Timeline, Vec<PathBuf>, Vec<String>)> {
             let lyrics = lyrics::read(lyrics_path, popts)?;
             let tl = pipeline::align_file(
                 audio,
                 &lyrics,
                 &mut rec,
+                separator.as_deref(),
                 &aopts,
                 progress_printer(!args.quiet, label.clone()),
             )?;
@@ -433,11 +500,11 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                 &wopts,
                 args.overwrite,
             )?;
-            Ok((tl, written))
+            Ok((tl, written, lyrics.skipped))
         })();
         clear_progress(!args.quiet);
         match result {
-            Ok((tl, written)) => {
+            Ok((tl, written, skipped)) => {
                 let mean = tl.mean_confidence();
                 if args.fail_under.is_some_and(|t| mean < t) {
                     low = true;
@@ -453,6 +520,9 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                         mean,
                         started.elapsed().as_secs_f64()
                     );
+                    if !skipped.is_empty() {
+                        println!("  not aligned (performance notes): {}", skipped.join(" "));
+                    }
                     if !review.is_empty() {
                         println!("  review {} line(s):", review.len());
                         for (idx, l) in &review {
@@ -471,10 +541,12 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                     "lyrics": lyrics_path,
                     "outputs": written,
                     "lines": tl.lines.len(),
-                    "mean_confidence": (mean * 100.0).round() / 100.0,
+                    "mean_confidence": (f64::from(mean) * 100.0).round() / 100.0,
                     "review_lines": review.iter().map(|(i, _)| i + 1).collect::<Vec<_>>(),
+                    "skipped_notes": skipped,
                     "language": tl.language,
                     "model": tl.engine.model,
+                    "separation": tl.engine.separation,
                     "elapsed_s": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
                 }));
             }

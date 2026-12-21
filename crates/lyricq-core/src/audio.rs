@@ -1,4 +1,4 @@
-//! Audio decoding (WAV/FLAC/MP3/AAC/ALAC/OGG...), mono mixdown and resampling to 16 kHz.
+//! Audio decoding (WAV/FLAC/MP3/AAC/ALAC/OGG...), mono mixdown and resampling.
 use crate::error::{Error, Result};
 use audioadapter::Adapter;
 use audioadapter_buffers::direct::SequentialSliceOfVecs;
@@ -21,8 +21,49 @@ impl Mono {
     }
 }
 
+/// Multi-channel f32 audio, one `Vec` per channel (all the same length).
+#[derive(Clone, Debug)]
+pub struct Multi {
+    pub sample_rate: u32,
+    pub channels: Vec<Vec<f32>>,
+}
+
+impl Multi {
+    pub fn frames(&self) -> usize {
+        self.channels.first().map_or(0, Vec::len)
+    }
+    /// Average of all channels.
+    pub fn to_mono(&self) -> Mono {
+        let n = self.channels.len().max(1) as f32;
+        let samples = (0..self.frames())
+            .map(|i| self.channels.iter().map(|c| c[i]).sum::<f32>() / n)
+            .collect();
+        Mono {
+            sample_rate: self.sample_rate,
+            samples,
+        }
+    }
+    /// Exactly two channels: mono is duplicated, extra channels are dropped.
+    pub fn to_stereo(mut self) -> Multi {
+        match self.channels.len() {
+            1 => {
+                let c = self.channels[0].clone();
+                self.channels.push(c);
+            }
+            n if n > 2 => self.channels.truncate(2),
+            _ => {}
+        }
+        self
+    }
+}
+
 /// Decode `path` and mix it down to mono at its native sample rate.
 pub fn read_mono(path: &Path) -> Result<Mono> {
+    Ok(read_audio(path)?.to_mono())
+}
+
+/// Decode `path` keeping its channels and native sample rate.
+pub fn read_audio(path: &Path) -> Result<Multi> {
     use symphonia::core::codecs::audio::AudioDecoderOptions;
     use symphonia::core::errors::Error as SErr;
     use symphonia::core::formats::probe::Hint;
@@ -58,7 +99,7 @@ pub fn read_mono(path: &Path) -> Result<Mono> {
     let track_id = track.id;
 
     let mut sample_rate = 0u32;
-    let mut samples = Vec::new();
+    let mut channels: Vec<Vec<f32>> = Vec::new();
     let mut buf: Vec<f32> = Vec::new();
     loop {
         let packet = match format.next_packet() {
@@ -74,56 +115,80 @@ pub fn read_mono(path: &Path) -> Result<Mono> {
                 let spec = ab.spec();
                 sample_rate = spec.rate();
                 let nch = spec.channels().count().max(1);
+                if channels.is_empty() {
+                    channels = vec![Vec::new(); nch];
+                }
                 buf.resize(ab.samples_interleaved(), 0.0);
                 ab.copy_to_slice_interleaved(&mut buf);
-                let inv = 1.0 / nch as f32;
-                samples.extend(buf.chunks_exact(nch).map(|f| f.iter().sum::<f32>() * inv));
+                for frame in buf.chunks_exact(nch) {
+                    for (c, ch) in channels.iter_mut().enumerate() {
+                        ch.push(frame.get(c).copied().unwrap_or(0.0));
+                    }
+                }
             }
             Err(SErr::DecodeError(_)) => continue,
             Err(e) => return Err(Error::Decode(e.to_string())),
         }
     }
-    if samples.is_empty() || sample_rate == 0 {
+    if channels.first().is_none_or(Vec::is_empty) || sample_rate == 0 {
         return Err(Error::Decode(format!(
             "no audio decoded: {}",
             path.display()
         )));
     }
-    Ok(Mono {
+    Ok(Multi {
         sample_rate,
-        samples,
+        channels,
     })
 }
 
 /// Resample mono audio to `target_rate`. Returns a clone when the rate already matches.
 pub fn resample(audio: &Mono, target_rate: u32) -> Result<Mono> {
-    if audio.sample_rate == target_rate || audio.samples.is_empty() {
-        return Ok(Mono {
+    let multi = Multi {
+        sample_rate: audio.sample_rate,
+        channels: vec![audio.samples.clone()],
+    };
+    let mut out = resample_multi(&multi, target_rate)?;
+    Ok(Mono {
+        sample_rate: target_rate,
+        samples: out.channels.pop().unwrap_or_default(),
+    })
+}
+
+/// Resample every channel to `target_rate`. Returns a clone when the rate already matches.
+pub fn resample_multi(audio: &Multi, target_rate: u32) -> Result<Multi> {
+    let frames = audio.frames();
+    if audio.sample_rate == target_rate || frames == 0 {
+        return Ok(Multi {
             sample_rate: target_rate,
-            samples: audio.samples.clone(),
+            channels: audio.channels.clone(),
         });
     }
     let err = |e: &dyn std::fmt::Display| Error::Other(format!("resample error: {e}"));
-    let frames = audio.samples.len();
+    let nch = audio.channels.len();
     let mut rs = Fft::<f32>::new_custom(
         audio.sample_rate as usize,
         target_rate as usize,
         1024,
         1,
-        1,
+        nch,
         WindowFunction::BlackmanHarris2,
         FixedSync::Both,
     )
     .map_err(|e| err(&e))?;
-    let chans = vec![audio.samples.clone()];
-    let input = SequentialSliceOfVecs::new(chans.as_slice(), 1, frames).map_err(|e| err(&e))?;
+    let input =
+        SequentialSliceOfVecs::new(audio.channels.as_slice(), nch, frames).map_err(|e| err(&e))?;
     let out = rs.process_all(&input, frames, None).map_err(|e| err(&e))?;
-    let samples = (0..out.frames())
-        .map(|i| out.read_sample(0, i).unwrap_or(0.0))
+    let channels = (0..nch)
+        .map(|c| {
+            (0..out.frames())
+                .map(|i| out.read_sample(c, i).unwrap_or(0.0))
+                .collect()
+        })
         .collect();
-    Ok(Mono {
+    Ok(Multi {
         sample_rate: target_rate,
-        samples,
+        channels,
     })
 }
 
@@ -147,5 +212,21 @@ mod tests {
         assert_eq!(b.sample_rate, 16_000);
         assert!((b.samples.len() as i64 - 16_000).abs() < 50);
         assert_eq!(b.duration_ms() / 100, 10);
+    }
+
+    #[test]
+    fn stereo_helpers() {
+        let m = Multi {
+            sample_rate: 8_000,
+            channels: vec![vec![1.0, 0.0], vec![0.0, 1.0]],
+        };
+        assert_eq!(m.to_mono().samples, vec![0.5, 0.5]);
+        let r = resample_multi(&m, 16_000).unwrap();
+        assert_eq!(r.channels.len(), 2);
+        let mono = Multi {
+            sample_rate: 8_000,
+            channels: vec![vec![0.25; 4]],
+        };
+        assert_eq!(mono.to_stereo().channels.len(), 2);
     }
 }

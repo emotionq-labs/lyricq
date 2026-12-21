@@ -7,7 +7,18 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
+- `lyricq-gui`: desktop editor (Tauri). Open a song (its lyrics are found by name) or a timeline JSON, align with
+  *Fast*/*Accurate* (models download on first use), then fix lines on a waveform with tap-sync, edge drag, nudge keys
+  and undo; a word mode applies the same keys and dragging to single words; save the JSON and export any format, CSV frame columns included.
+- `lyricq-gui`: install, update and remove the `lyricq` command from the app. `scripts/bundle_gui.py` builds the app with
+  the command inside.
+- `lyricq-gui`: in-app updates from signed GitHub releases, installed only when you ask; the check at start can be
+  turned off. `scripts/update_manifest.py` writes the `latest.json` a release needs.
+- LyricQ logo and app icon.
+- Prebuilt CLI archives and app installers for macOS (universal app), Windows and Linux, built by the release workflow.
 - `lyricq-core`: lyrics-to-audio alignment engine — audio decoding (WAV/FLAC/MP3/M4A/OGG), Whisper (whisper.cpp)
   recognizer with DTW token timestamps, semi-global character alignment of the transcript against the lyrics,
   outlier rejection, a second recognition pass for unmatched lines, hallucination (collapsed timestamp) filtering,
@@ -15,7 +26,19 @@ project uses [Semantic Versioning](https://semver.org/).
 - Lyrics input: `.txt`, `.lrc` (re-sync) and `.md`; section headers and repeat markers are ignored; optional singer
   and backing-vocal handling (`--parts`).
 - Output: JSON (canonical), LRC, Enhanced LRC, SRT, WebVTT and CSV (`start_time,end_time,lyrics`, optional
-  `start_frame,end_frame` with `--frames`/`--fps`, default 30 fps).
+  `start_frame,end_frame` as `MM:SS.FF` with `--frames`/`--fps`, default 30 fps).
 - Alignment levels `line`, `word`, `syllable` (Korean syllables, Japanese morae).
 - CLI `lyricq`: `align`, `batch`, `convert`, `models list|download|remove|path`; presets `fast` (`small`) and
   `accurate` (`large-v3-turbo`); SHA-256-verified model downloads; exit codes for scripting and CI.
+- Runs on the CPU by default; `--gpu` opts into the GPU (Metal) in builds with `--features metal`.
+- Vocal separation before recognition: KUIELab MDX-Net vocals model (`mdx-vocals`, MIT, 30 MB) run in pure Rust by
+  tract on all cores. On with `--preset accurate`, off with `fast`; `--separate` / `--no-separate` override it. On the vocal stem, line starts snap to voice onsets.
+- Recognition skips leading silence in each window, and the second pass keeps the confidence-weighted best result.
+- Performance notes in parentheses (`(Duet)`, `(soft piano)`, `[Chorus] (Duet)`) are no longer aligned as lyrics; the
+  CLI (`skipped_notes` in `--json`) and the GUI list what was left out.
+- Line, word and syllable times start on the voice instead of the breath before it (+200 ms; `--offset -200` restores
+  the earlier lead-in).
+- Gap pass: long stretches without recognized words (whisper skipping repeated phrases) are recognized again; with
+  vocal separation, instrumental breaks are skipped.
+- Fixed: `lyricq` could abort (exit 134) inside whisper.cpp on some songs; short windows are now decoded as one segment.
+- `scripts/bench.py`: line-start accuracy over a set of reference songs; `eval_lines.py` pairs lines by text.

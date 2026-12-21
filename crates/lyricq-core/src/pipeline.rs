@@ -1,6 +1,6 @@
 //! End-to-end alignment: audio + lyrics → [`Timeline`].
 use crate::align::{self, vad::Vad, ProgressFn, RecToken, Recognizer, WordTime};
-use crate::audio::{self, Mono};
+use crate::audio::{self, Mono, Multi};
 use crate::error::{Error, Result};
 use crate::lyrics::Lyrics;
 use crate::text;
@@ -23,6 +23,9 @@ pub struct AlignOptions {
     pub prompt: bool,
     /// Shift every timestamp by this many milliseconds.
     pub offset_ms: i64,
+    /// The audio is an isolated vocal stem: line starts snap to nearby voice onsets.
+    /// [`align_file`] sets this when it separates the vocals itself.
+    pub vocals_only: bool,
 }
 
 impl Default for AlignOptions {
@@ -32,6 +35,7 @@ impl Default for AlignOptions {
             level: Level::Line,
             prompt: true,
             offset_ms: 0,
+            vocals_only: false,
         }
     }
 }
@@ -39,6 +43,8 @@ impl Default for AlignOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Decode,
+    /// Vocal separation (only when a separator is used).
+    Separate,
     Recognize,
     Align,
 }
@@ -60,8 +66,12 @@ pub fn resolve_language(opts: &AlignOptions, lyrics: &Lyrics) -> Option<String> 
 
 /// Opening lyrics used as a recognition prompt, kept well under whisper's prompt limit.
 pub fn prompt_text(lyrics: &Lyrics) -> String {
-    let plain = lyrics.plain_text().replace('\n', " ");
-    let cjk = text::guess_language(&plain).is_some();
+    truncate_prompt(&lyrics.plain_text().replace('\n', " "))
+}
+
+/// Whole words of `plain` up to 100 characters for CJK text, 350 otherwise.
+fn truncate_prompt(plain: &str) -> String {
+    let cjk = text::guess_language(plain).is_some();
     let limit = if cjk { 100 } else { 350 };
     let mut out = String::new();
     for word in plain.split_whitespace() {
@@ -76,22 +86,63 @@ pub fn prompt_text(lyrics: &Lyrics) -> String {
     out
 }
 
-/// Decode `audio_path` and align `lyrics` to it.
+/// Isolates the vocals of a mix before recognition.
+pub trait VocalSeparator {
+    /// Vocal stem of `audio` (any rate and channel count in, any rate out).
+    fn vocals(&self, audio: &Multi, progress: ProgressFn) -> Result<Multi>;
+}
+
+#[cfg(feature = "separate")]
+impl VocalSeparator for crate::separate::Separator {
+    fn vocals(&self, audio: &Multi, progress: ProgressFn) -> Result<Multi> {
+        crate::separate::Separator::vocals(self, audio, progress)
+    }
+}
+
+/// Decode `audio_path`, isolate the vocals when a separator is given, and return 16 kHz mono
+/// audio ready for recognition.
+pub fn load_audio(
+    audio_path: &Path,
+    separator: Option<&dyn VocalSeparator>,
+    progress: StageProgress,
+) -> Result<Mono> {
+    progress(Stage::Decode, 0.0);
+    let audio = audio::read_audio(audio_path)?;
+    progress(Stage::Decode, 100.0);
+    let mono = match separator {
+        Some(sep) => {
+            progress(Stage::Separate, 0.0);
+            let p = progress.clone();
+            let vocals = sep.vocals(&audio, Arc::new(move |pct| p(Stage::Separate, pct)))?;
+            progress(Stage::Separate, 100.0);
+            vocals.to_mono()
+        }
+        None => audio.to_mono(),
+    };
+    audio::resample(&mono, audio::MODEL_SAMPLE_RATE)
+}
+
+/// Decode `audio_path` (separating the vocals when a separator is given) and align `lyrics` to it.
 pub fn align_file(
     audio_path: &Path,
     lyrics: &Lyrics,
     recognizer: &mut dyn Recognizer,
+    separator: Option<&dyn VocalSeparator>,
     opts: &AlignOptions,
     progress: StageProgress,
 ) -> Result<Timeline> {
-    progress(Stage::Decode, 0.0);
-    let audio = audio::load_for_model(audio_path)?;
-    progress(Stage::Decode, 100.0);
+    let audio = load_audio(audio_path, separator, progress.clone())?;
     let file = audio_path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    align_audio(&audio, &file, lyrics, recognizer, opts, progress)
+    let opts = AlignOptions {
+        vocals_only: opts.vocals_only || separator.is_some(),
+        ..opts.clone()
+    };
+    let mut tl = align_audio(&audio, &file, lyrics, recognizer, &opts, progress)?;
+    tl.engine.separation = separator.is_some();
+    Ok(tl)
 }
 
 /// Align `lyrics` to already-decoded 16 kHz mono audio.
@@ -116,31 +167,102 @@ pub fn align_audio(
     if words.text.is_empty() {
         return Err(Error::Lyrics("lyrics contain no words".into()));
     }
+    let duration = audio.duration_ms();
+    let vad = Vad::detect(&audio.samples, audio.sample_rate);
+    // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
+    // that opens with many seconds of silence, which separated vocals often do.
+    let mut recognize_span =
+        |lo: u64, hi: u64, prompt: &str, p: ProgressFn| -> Result<Vec<RecToken>> {
+            let sr = audio.sample_rate as u64;
+            let a = ((lo * sr / 1000) as usize).min(audio.samples.len());
+            let b = ((hi * sr / 1000) as usize).clamp(a, audio.samples.len());
+            if std::env::var_os("LYRICQ_DEBUG_TOKENS").is_some() {
+                eprintln!(
+                    "recognize [{lo}-{hi} ms] {} samples, prompt {} chars",
+                    b - a,
+                    prompt.chars().count()
+                );
+            }
+            let mut tokens = align::drop_collapsed(&recognizer.recognize(
+                &audio.samples[a..b],
+                language.as_deref(),
+                prompt,
+                p,
+            )?);
+            for t in &mut tokens {
+                t.start_ms += lo;
+                t.end_ms += lo;
+            }
+            Ok(tokens)
+        };
+    // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
+    // that opens with many seconds of silence, which separated vocals often do. With `split`,
+    // windows longer than 30 s are cut into equal parts of at most 30 s, so each is decoded as
+    // a single segment (see the recognizer).
+    let mut recognize =
+        |lo: u64, hi: u64, prompt: &str, split: bool, p: ProgressFn| -> Result<Vec<RecToken>> {
+            let lo = vad
+                .first_voiced(lo, hi)
+                .map_or(lo, |v| v.saturating_sub(LEAD_IN_MS).max(lo));
+            let parts = if split {
+                hi.saturating_sub(lo).div_ceil(MAX_RETRY_PART_MS).max(1)
+            } else {
+                1
+            };
+            let step = hi.saturating_sub(lo).div_ceil(parts);
+            let mut tokens = Vec::new();
+            for k in 0..parts {
+                let (a, b) = (lo + k * step, (lo + (k + 1) * step).min(hi));
+                // The prompt describes the whole window; only the first part gets it.
+                let part_prompt = if k == 0 { prompt } else { "" };
+                tokens.extend(recognize_span(a, b, part_prompt, p.clone())?);
+            }
+            Ok(tokens)
+        };
     let p = progress.clone();
     let rec_progress: ProgressFn = Arc::new(move |pct| p(Stage::Recognize, pct * 0.8));
-    let tokens = align::drop_collapsed(&recognizer.recognize(
-        &audio.samples,
-        language.as_deref(),
-        &prompt,
-        rec_progress,
-    )?);
+    let mut tokens = recognize(0, duration, &prompt, false, rec_progress)?;
     debug_tokens("pass 1", &tokens);
+
+    // Gap pass: whisper sometimes writes a repeated phrase once and skips the repeats, leaving
+    // seconds of singing without tokens; a few stray tokens then anchor the wrong repeats.
+    // Re-recognize every long interior gap without a prompt and merge its tokens before
+    // matching, so the final match sees the whole song. Variants measured worse on the
+    // benchmark (see HISTORY): filtering gaps by the first match, a lyrics prompt, extra context.
+    let gaps = token_gaps(&tokens, GAP_RETRY_MS);
+    if !gaps.is_empty() {
+        for (gi, &(lo, hi)) in gaps.iter().enumerate() {
+            // On a vocal stem the VAD tells instrumental breaks from singing; re-recognizing a
+            // break only yields hallucinations ("Thank you."). On a full mix every gap looks
+            // voiced, so this never skips there.
+            if opts.vocals_only
+                && (vad.voiced_ms(lo, hi) as f64) < GAP_MIN_VOICED * (hi - lo) as f64
+            {
+                debug_tokens(&format!("gap [{lo}-{hi} ms] skipped: unvoiced"), &[]);
+                continue;
+            }
+            let p = progress.clone();
+            let base = 70.0 + 10.0 * gi as f32 / gaps.len() as f32;
+            let gap_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
+            let extra: Vec<RecToken> = recognize(lo, hi, "", true, gap_progress)?
+                .into_iter()
+                .filter(|t| t.start_ms >= lo && t.start_ms < hi)
+                .collect();
+            debug_tokens(&format!("gap [{lo}-{hi} ms]"), &extra);
+            tokens.extend(extra);
+        }
+        tokens.sort_by_key(|t| t.start_ms);
+    }
     let mut matched = words.match_tokens(&tokens, 0..words.text.len());
 
     // Second pass: re-recognize just the audio between good anchors for runs of lines that
     // found (almost) no match, e.g. a final chorus the first pass skipped or hallucinated over.
-    let duration = audio.duration_ms();
     let runs = weak_line_runs(lyrics, &words, &matched);
     for (ri, run) in runs.iter().enumerate() {
         let (lo, hi) = words.window(run.clone(), &matched, duration);
         if hi.saturating_sub(lo) < MIN_RETRY_WINDOW_MS {
             continue;
         }
-        let sr = audio.sample_rate as u64;
-        let (a, b) = (
-            (lo * sr / 1000) as usize,
-            ((hi * sr / 1000) as usize).min(audio.samples.len()),
-        );
         let run_prompt = lyrics.lines[run.clone()]
             .iter()
             .map(|l| l.text.as_str())
@@ -155,20 +277,19 @@ pub fn align_audio(
         };
         let word_range = words.range_of_lines(run.clone());
         let count = |m: &[Option<WordTime>]| word_range.clone().filter(|&i| m[i].is_some()).count();
+        // Confidence-weighted coverage, so a confident partial match is not replaced by more,
+        // but wrong, matches.
+        let score = |m: &[Option<WordTime>]| -> f32 {
+            word_range
+                .clone()
+                .filter_map(|i| m[i].map(|t| t.confidence * text::weight(&words.text[i]) as f32))
+                .sum()
+        };
         for prompt in prompts {
             let base = 80.0 + 20.0 * ri as f32 / runs.len() as f32;
             let p = progress.clone();
             let retry_progress: ProgressFn = Arc::new(move |_| p(Stage::Recognize, base));
-            let mut retry = align::drop_collapsed(&recognizer.recognize(
-                &audio.samples[a..b],
-                language.as_deref(),
-                prompt,
-                retry_progress,
-            )?);
-            for t in &mut retry {
-                t.start_ms += lo;
-                t.end_ms += lo;
-            }
+            let retry = recognize(lo, hi, prompt, true, retry_progress)?;
             debug_tokens(
                 &format!(
                     "retry lines {}-{} [{lo}-{hi} ms]{}",
@@ -179,7 +300,7 @@ pub fn align_audio(
                 &retry,
             );
             let again = words.match_tokens(&retry, word_range.clone());
-            if count(&again) > count(&matched) {
+            if score(&again) > score(&matched) {
                 for i in word_range.clone() {
                     matched[i] = again[i];
                 }
@@ -193,7 +314,6 @@ pub fn align_audio(
     progress(Stage::Recognize, 100.0);
 
     progress(Stage::Align, 0.0);
-    let vad = Vad::detect(&audio.samples, audio.sample_rate);
     let engine = EngineInfo {
         backend: recognizer.backend().to_string(),
         model: recognizer.model(),
@@ -303,6 +423,29 @@ const LEGATO_GAP_MS: u64 = 1_000;
 
 /// Shortest audio window worth a second recognition pass.
 const MIN_RETRY_WINDOW_MS: u64 = 2_000;
+/// Interior silences between recognized tokens at least this long are recognized again.
+const GAP_RETRY_MS: u64 = 4_000;
+
+/// On a vocal stem, gaps voiced for less than this fraction are instrumental breaks and are not
+/// re-recognized. 0.5 already drops a sung gap (measured), so keep the margin.
+const GAP_MIN_VOICED: f64 = 0.3;
+
+/// Interior gaps `[end of a token, start of the next)` of at least `min_ms`.
+fn token_gaps(tokens: &[RecToken], min_ms: u64) -> Vec<(u64, u64)> {
+    tokens
+        .windows(2)
+        .filter_map(|w| {
+            let (lo, hi) = (w[0].end_ms, w[1].start_ms);
+            (hi >= lo + min_ms).then_some((lo, hi))
+        })
+        .collect()
+}
+
+/// Retry and gap windows are cut into parts no longer than this (whisper's chunk length).
+const MAX_RETRY_PART_MS: u64 = 30_000;
+
+/// Audio kept before the first voiced frame of a recognition window.
+const LEAD_IN_MS: u64 = 1_000;
 
 /// Line confidence below which a line is re-recognized in the second pass.
 const RETRY_BELOW: f32 = 0.5;
@@ -381,6 +524,9 @@ fn assemble(
     }
     let mut times = align::fill_gaps(words, starts_line, &matched, vad, duration);
     align::tidy(&mut times, vad, duration);
+    if opts.vocals_only {
+        snap_line_starts(&mut times, starts_line, vad);
+    }
     // Sung words run into each other: within a line, close small gaps so each word lasts until
     // the next one starts (what karaoke highlighting expects).
     for i in 0..times.len().saturating_sub(1) {
@@ -456,9 +602,44 @@ fn assemble(
     if opts.level == Level::Line {
         tl.truncate_to(Level::Line);
     }
-    tl.apply_offset(opts.offset_ms);
+    tl.apply_offset(VOICE_START_SHIFT_MS + opts.offset_ms);
     Ok(tl)
 }
+
+/// Added to every timestamp so lines start when the voice does. Recognizer onsets (after the DTW
+/// correction) and energy onsets both land on the breath before a phrase: over 9 songs they
+/// precede the first voiced sound by 190-290 ms (docs/HISTORY.md, "Voice start calibration").
+/// `offset_ms = -200` restores the earlier, subtitle-style lead-in.
+pub const VOICE_START_SHIFT_MS: i64 = 200;
+
+/// On an isolated vocal stem, a voice onset (silence → voice) shortly before or at a line's
+/// first word is a more precise start than the recognizer's, which tends to be late. Only
+/// onsets preceded by real silence count, so this never fires inside continuous singing.
+fn snap_line_starts(times: &mut [WordTime], starts_line: &[bool], vad: &Vad) {
+    for i in 0..times.len() {
+        if !starts_line[i] {
+            continue;
+        }
+        let t = times[i];
+        let from = t.start_ms.saturating_sub(SNAP_BACK_MS);
+        let floor = if i > 0 { times[i - 1].start_ms } else { 0 };
+        let Some(onset) = vad.last_onset(from.max(floor + 1), t.start_ms + SNAP_FWD_MS) else {
+            continue;
+        };
+        if onset >= t.end_ms || onset == t.start_ms {
+            continue;
+        }
+        times[i].start_ms = onset;
+        if i > 0 && times[i - 1].end_ms > onset {
+            times[i - 1].end_ms = onset;
+        }
+    }
+}
+
+/// How far before a line's first word to look for a voice onset.
+const SNAP_BACK_MS: u64 = 1_000;
+/// How far after it.
+const SNAP_FWD_MS: u64 = 200;
 
 fn round2(x: f32) -> f32 {
     (x * 100.0).round() / 100.0
@@ -549,11 +730,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tl.lines.len(), 2);
-        assert_eq!(tl.lines[0].start_ms, 1000);
-        assert_eq!(tl.lines[0].end_ms, 2500);
-        assert_eq!(tl.lines[1].start_ms, 5000);
+        // Token times plus VOICE_START_SHIFT_MS (and the 300 ms tail for the line end).
+        assert_eq!(tl.lines[0].start_ms, 1200);
+        assert_eq!(tl.lines[0].end_ms, 2700);
+        assert_eq!(tl.lines[1].start_ms, 5200);
         assert_eq!(tl.lines[0].words[0].syllables.len(), 2);
-        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1000);
+        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1200);
         assert!(tl.lines[0].confidence > 0.8);
         assert_eq!(tl.level(), Level::Syllable);
     }
@@ -577,7 +759,7 @@ mod tests {
         )
         .unwrap();
         assert!(tl.lines[0].words.is_empty());
-        assert_eq!(tl.lines[0].start_ms, 800);
+        assert_eq!(tl.lines[0].start_ms, 1000); // the shift and the offset cancel out
     }
 
     #[test]
@@ -594,6 +776,13 @@ mod tests {
             &AlignOptions::default(),
         );
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn interior_token_gaps() {
+        let toks = vec![tok("a", 0, 500), tok("b", 600, 900), tok("c", 6_000, 6_500)];
+        assert_eq!(token_gaps(&toks, 4_000), vec![(900, 6_000)]);
+        assert!(token_gaps(&toks[..2], 4_000).is_empty());
     }
 
     #[test]

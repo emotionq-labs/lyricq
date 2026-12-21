@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LyricQ</title>
+  <link rel="icon" type="image/png" href="app-icon.png" />
+  <!-- Loaded before the stylesheet so the first paint already has the chosen theme. -->
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1><img src="logo.png" alt="LyricQ" width="120" height="40" /></h1>
+    <span class="tag">lyrics timeline editor</span>
+    <span id="version" class="muted"></span>
+    <label class="theme">Theme
+      <select id="theme">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </header>
+
+  <main>
+    <section id="update-banner" hidden>
+      <div class="row wrap">
+        <b id="update-title"></b>
+        <span class="spacer"></span>
+        <progress id="update-bar" max="100" hidden></progress>
+        <button id="update-later">Later</button>
+        <button id="update-go" class="primary">Update and restart</button>
+      </div>
+      <details id="update-notes-box"><summary class="small">What's new</summary><p id="update-notes" class="small notes"></p></details>
+    </section>
+
+    <section id="drop" class="drop">
+      <p>Drop an audio file (with its lyrics file), or a timeline <code>.json</code>, here</p>
+      <div class="row">
+        <button id="open-audio">Open audio…</button>
+        <button id="open-lyrics">Open lyrics…</button>
+        <button id="open-timeline">Open timeline…</button>
+      </div>
+      <p class="muted"><span id="src-audio">No audio</span> · <span id="src-lyrics">no lyrics</span></p>
+    </section>
+
+    <section id="align-box" hidden>
+      <h2>Align</h2>
+      <div class="row wrap">
+        <label>Preset <select id="preset"></select></label>
+        <label class="check" id="gpu-wrap" hidden><input type="checkbox" id="gpu" checked /> GPU</label>
+        <label class="check"><input type="checkbox" id="parts" /> Singer parts</label>
+        <button id="run" class="primary">Align</button>
+        <progress id="bar" value="0" max="100" hidden></progress>
+        <span id="status" class="muted"></span>
+      </div>
+      <p id="preset-note" class="muted small"></p>
+    </section>
+
+    <section id="editor" hidden>
+      <div class="row wrap transport">
+        <button id="play" title="Space">Play</button>
+        <span id="clock" class="clock">00:00.000</span>
+        <label>Speed
+          <select id="speed">
+            <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+          </select>
+        </label>
+        <label>Zoom
+          <select id="zoom">
+            <option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option><option value="40">40 s</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="follow" checked /> Follow</label>
+        <label class="check" title="W"><input type="checkbox" id="word-mode" /> Words</label>
+        <span class="spacer"></span>
+        <button id="undo" title="⌘Z / Ctrl+Z">Undo</button>
+        <button id="redo" title="⇧⌘Z / Ctrl+Y">Redo</button>
+        <button id="save" title="⌘S / Ctrl+S">Save JSON</button>
+        <span id="saved" class="muted small"></span>
+      </div>
+      <canvas id="overview" height="44"></canvas>
+      <canvas id="wave" height="150"></canvas>
+      <div id="karaoke" class="karaoke"><div id="k-now"></div><div id="k-next" class="muted"></div></div>
+      <div id="words" class="words" hidden></div>
+      <p class="muted small keys">
+        <b>Space</b> play/pause · <b>Enter</b> tap: selected line starts now, select next · <b>]</b> selected line ends now ·
+        <b>←/→</b> start −/+50 ms (<b>Shift</b> 10 ms) · <b>Alt+←/→</b> move line · <b>↑/↓</b> select ·
+        drag line edges in the waveform · lines below confidence 0.6 are red until you edit them (✓)<br />
+        <b>W</b> word mode: the same keys and dragging edit the selected word · <b>,</b> / <b>.</b> previous/next word
+      </p>
+      <div class="table-wrap lines"><table id="lines"></table></div>
+    </section>
+
+    <section id="export-box" hidden>
+      <h2>Export</h2>
+      <div class="row wrap" id="formats"></div>
+      <div class="row wrap">
+        <label>Level
+          <select id="level">
+            <option value="">as aligned</option><option value="line">line</option><option value="word">word</option><option value="syllable">syllable</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="frames" /> CSV frame columns</label>
+        <label>FPS <input type="number" id="fps" value="30" min="1" max="1000" step="0.001" /></label>
+        <label class="check"><input type="checkbox" id="exp-parts" /> Singer labels</label>
+        <label class="check"><input type="checkbox" id="overwrite" /> Overwrite existing files</label>
+      </div>
+      <div class="row wrap">
+        <button id="pick-out">Output folder…</button>
+        <code id="out-dir"></code>
+        <button id="export" class="primary">Export</button>
+      </div>
+      <ul id="written" class="written"></ul>
+    </section>
+
+    <section id="cli-box">
+      <h2>Command line tool</h2>
+      <p id="cli-status" class="small">Checking…</p>
+      <div id="cli-path" hidden>
+        <p class="small">Its folder is not on your terminal's PATH yet. Run this once, then open a new terminal:</p>
+        <code id="cli-path-cmd" class="copy"></code>
+      </div>
+      <p id="cli-other" class="muted small" hidden></p>
+      <div class="row">
+        <button id="cli-install" hidden></button>
+        <button id="cli-remove" hidden>Remove</button>
+      </div>
+    </section>
+
+    <section id="update-box" hidden>
+      <h2>Updates</h2>
+      <div class="row wrap">
+        <button id="update-check">Check for updates</button>
+        <label class="check"><input type="checkbox" id="update-auto" /> Check when the app starts</label>
+        <span id="update-status" class="muted small"></span>
+      </div>
+    </section>
+
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+
+  <audio id="player" preload="auto"></audio>
+  <script src="app.js"></script>
+</body>
+</html>

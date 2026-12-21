@@ -46,7 +46,8 @@ fn dtw_preset(model_name: &str) -> Option<DtwModelPreset> {
 
 impl WhisperRecognizer {
     /// Load a ggml model. `model_name` selects the DTW preset (unknown names disable DTW and fall
-    /// back to whisper's own token timestamps).
+    /// back to whisper's own token timestamps). `use_gpu` only has an effect in GPU builds
+    /// (`metal` feature); otherwise the CPU is used.
     pub fn load(path: &Path, model_name: &str, use_gpu: bool) -> Result<Self> {
         whisper_rs::install_logging_hooks();
         let dtw_parameters = match dtw_preset(model_name) {
@@ -117,6 +118,13 @@ impl Recognizer for WhisperRecognizer {
         fp.set_print_timestamps(false);
         fp.set_suppress_blank(true);
         fp.set_suppress_nst(true);
+        // A window of at most 30 s is decoded as one segment. Otherwise whisper.cpp can emit a
+        // segment shorter than its DTW median filter (7 frames) and abort the whole process
+        // (`filter_width < a->ne[2]` in `median_filter`); seen on short prompted retries.
+        // Callers split longer retry windows (see `pipeline`).
+        if samples.len() <= SINGLE_SEGMENT_MAX_SAMPLES {
+            fp.set_single_segment(true);
+        }
         fp.set_temperature(0.0);
         fp.set_no_context(self.no_context);
         if !prompt.is_empty() {
@@ -133,7 +141,11 @@ impl Recognizer for WhisperRecognizer {
 
         let eot = self.ctx.token_eot();
         let mut raw: Vec<RawToken> = Vec::new();
+        let raw_debug = std::env::var_os("LYRICQ_DEBUG_RAW").is_some();
         for seg in state.as_iter() {
+            if raw_debug {
+                eprintln!("SEG {} {}", seg.start_timestamp(), seg.end_timestamp());
+            }
             for k in 0..seg.n_tokens() {
                 let Some(tok) = seg.get_token(k) else {
                     continue;
@@ -145,6 +157,16 @@ impl Recognizer for WhisperRecognizer {
                 let bytes = tok.to_bytes().map(|b| b.to_vec()).unwrap_or_default();
                 if bytes.is_empty() {
                     continue;
+                }
+                if raw_debug {
+                    eprintln!(
+                        "TOK {} {} {} {:.2} {:?}",
+                        data.t0,
+                        data.t1,
+                        data.t_dtw,
+                        data.p,
+                        String::from_utf8_lossy(&bytes)
+                    );
                 }
                 // Timestamps are in centiseconds.
                 let onset = if self.onset == Onset::Dtw && data.t_dtw >= 0 {
@@ -163,6 +185,9 @@ impl Recognizer for WhisperRecognizer {
         Ok(merge_tokens(raw))
     }
 }
+
+/// Windows up to whisper's 30 s chunk are decoded as a single segment.
+const SINGLE_SEGMENT_MAX_SAMPLES: usize = 30 * 16_000;
 
 /// Longest time a single token may last; bounds the gap before the next token.
 const MAX_TOKEN_MS: u64 = 2_000;

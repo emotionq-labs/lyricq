@@ -11,12 +11,18 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | Date | Version | What |
 |---|---|---|
 | 2026-12-19 | — | Plan written and confirmed (`docs/PLAN*.md`) |
-| 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
+| 2026-12-19 | 0.1.0 | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
+| 2026-12-19 | 0.1.0 | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
+| 2026-12-19 | 0.1.0 | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
+| 2026-12-19 | 0.1.0 | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
+| 2026-12-21 | 0.1.0 | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
+| 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
 
 ## Architecture
 
 ```
-crates/lyricq-core   audio.rs     decode (symphonia) → mono → 16 kHz (rubato)
+crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → resample (rubato)
+                     separate.rs  vocal separation: STFT → MDX-Net ONNX (tract) → iSTFT, parallel chunks
                      lyrics.rs    .txt / .lrc / .md → Lyrics (sections, stanzas, --parts singer/backing)
                      text.rs      word/syllable split, normalization (NFKC, jamo, kana folding), language guess
                      align/       Recognizer trait, whisper.rs (whisper-rs + DTW), match_words, outlier rejection,
@@ -26,33 +32,60 @@ crates/lyricq-core   audio.rs     decode (symphonia) → mono → 16 kHz (rubato
                      formats.rs   JSON, LRC, Enhanced LRC, SRT, VTT, CSV
                      models.rs    registry with pinned size + SHA-256, download, cache
 crates/lyricq-cli    main.rs      align, batch, convert, models
-examples/m0.rs, scripts/eval_lines.py   measurement tools
+crates/lyricq-gui    src/ops.rs   GUI operations without Tauri types (models + download, cached Engine, peaks,
+                                  load/save JSON, export); src/lib.rs wires them as Tauri commands
+                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); audio plays through the asset
+                                  protocol
+examples/m0.rs           one configuration on one song (debug env: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
+                         LYRICQ_WHISPER_LOG)
+scripts/eval_lines.py    line-start accuracy of one timeline against a reference CSV (pairs lines by text)
+scripts/bench.py         runs `lyricq align` over a manifest of reference songs and reports per song + overall
 ```
 
 ### Alignment pipeline (v1 `whisper` backend)
 
-1. Decode and resample to 16 kHz mono.
+1. Decode. With preset `accurate` or `--separate`: resample to 44.1 kHz stereo and separate the vocals (below). Mix down to mono and
+   resample to 16 kHz.
+   Every recognition window starts at its first voiced frame minus 1 s (energy VAD).
 2. Whisper (greedy, temperature 0) with DTW token timestamps; the opening lyrics (≤100 CJK / 350 Latin characters) are
    the initial prompt. Token onset = `t_dtw` − 400 ms (see measurements).
 3. Drop runs of ≥4 tokens sharing one onset (hallucination, see pitfalls).
+   Gap pass: every interior gap of ≥4 s between tokens is recognized again without a prompt and its tokens are merged
+   (whisper skips repeated phrases, see pitfalls). On a vocal stem, gaps voiced <30 % (VAD) are instrumental breaks
+   and skipped.
 4. Normalize both texts to characters (NFKC, lowercase, no punctuation, Hangul → jamo, katakana → hiragana) and run a
    semi-global Needleman–Wunsch alignment (lyrics fully aligned, free leading/trailing gaps in the transcript).
    Match +2, mismatch −1, gap −1.
 5. Per word keep the largest cluster of matched characters (onsets ≤1 s apart); drop words of ≥3 characters with <40 %
    matched; drop a line's outermost matched word when it is far from the rest of the line.
 6. Second pass: for runs of lines with confidence <0.5, re-recognize only the audio between the surrounding anchors,
-   first with those lines as prompt, then without a prompt if needed; keep the result if more words match.
+   first with those lines as prompt, then without a prompt if needed; keep a result when its confidence-weighted
+   coverage (Σ confidence × characters) is higher. Retry and gap windows longer than 30 s are cut into equal parts;
+   every window of ≤30 s is decoded as a single segment (whisper.cpp abort, see pitfalls).
 7. Interpolate unmatched words between anchors by character weight inside voiced frames (energy VAD); a run in a long gap
    hugs the next line if it starts a line, else trails the previous one.
 8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato), add
    a 300 ms tail to line ends.
+9. Vocal stem only: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
+   of its recognized start.
+10. Add 200 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
+
+### Vocal separation
+
+Reimplements the MDX part of the reference inference in `kuielab/mdx-net-submission` (`predict_blend.py`, branch
+`leaderboard_B`) without Python: 44.1 kHz stereo, chunks of 261 120 samples advancing by 254 976 (3 072 trimmed per
+edge), STFT with a periodic Hann window, n_fft 6 144, hop 1 024, `center=True` reflect padding, 256 frames, lowest
+2 048 bins as input `[1, 4, 2048, 256]` (L re, L im, R re, R im). The output spectrogram is zero-padded to 3 073 bins
+and inverted with window-square normalization. Chunks run on all cores (one tract plan shared by scoped threads):
+4:19 song in ~6 s on an M5 Pro. The demucs blend of the original submission is not used.
 
 ## Decisions
 
 - **JSON is canonical**, every other format is rendered from it; `convert` re-renders without re-aligning.
 - **Enhanced LRC is written as `<stem>.enhanced.lrc`** so `-f lrc,elrc` never collides.
-- **CSV** default columns `start_time,end_time,lyrics` (`HH:MM:SS.mmm`), `--frames` adds `start_frame,end_frame` with
-  `floor(seconds × fps)` (default 30 fps), UTF-8 with BOM for Excel, CRLF rows. Analysis values (confidence) are JSON-only.
+- **CSV** default columns `start_time,end_time,lyrics` (`HH:MM:SS.mmm`), `--frames` adds `start_frame,end_frame` as
+  `MM:SS.FF` (frame inside the second = `floor(ms × fps / 1000)`, default 30 fps; owner's request, replacing plain frame
+  numbers), UTF-8 with BOM for Excel, CRLF rows. Analysis values (confidence) are JSON-only.
 - **Singer labels**: bracket labels are always removed from the sung text; `Name:` prefixes are only recognized with
   `--parts` (too easy to confuse with a colon in lyrics).
 - **Japanese/Chinese words** are one character each (small kana stay with the previous mora) until a morphological
@@ -63,8 +96,85 @@ examples/m0.rs, scripts/eval_lines.py   measurement tools
 - **TLS for downloads uses rustls + ring**, not aws-lc: keeps the default build free of a second C/CMake dependency.
   `ring::default_provider` is deprecated in rustls 0.23.48 only for lacking post-quantum key exchange, which model
   downloads do not need.
+- **CPU by default, GPU opt-in** (owner's decision, 2026-12-19): `--gpu` uses Metal only in builds with
+  `--features metal`; without GPU support it warns and stays on the CPU. CPU is fast enough for the performance target
+  (11 s for a 4:19 song) and behaves the same on every machine.
+- **Vocal separation model: KUIELab MDX-Net vocals** (`kuielab/mdx-net-submission`, MIT; the weights live in that
+  repository). The UVR community models are stronger, but `TRvlvr/model_repo` has no license and UVR states that every
+  model keeps its own license, so none of them can be a default (MODELS.md).
+- **tract instead of onnxruntime (`ort`)**: pure Rust, no native library to ship or link per platform, CPU only.
+  Speed is acceptable once chunks run in parallel. Revisit if a heavier model needs a GPU.
+- **Separation follows the preset** (owner's decision, 2026-12-19, replacing the plan's "on by default"): `accurate`
+  separates, `fast` does not; `--separate` / `--no-separate` override. With `small` on CPU separation did not help on the
+  reference song (one line worse at ±0.5 s and ±1 s) and costs ~6 s per 4-minute song; with `large-v3-turbo` it was
+  both the most accurate result and the fix for the CPU repetition loop (table below).
+- **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
+  mistaken for the voice.
+- **Lines start on the voice** (owner's reference, 2026-12-21): +200 ms on every time, see "Voice start calibration".
+  This replaces the next decision, which was measured against references that start lines before the voice.
+- **No line-start offset** (superseded). Over 8 songs an extra shift of line starts makes ≤0.3 s worse (0 ms 83.7 %, −50 ms 83.4 %,
+  −100 ms 78.3 %, `fast`); per-song median errors range from −0.12 s to +0.12 s, so there is no common bias left to
+  remove. On the first song alone −100 ms looked like +11 points: one song is not enough to tune anything.
+- **Gap pass without prompt and without extra context**: both variants measured worse (table below).
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
+
+- **Performance notes in parentheses are skipped by vocabulary** (2026-12-21): the owner's lyrics mix notes (`(Duet)`,
+  `(soft piano)`) with sung parentheses (`(oh shine on, my boy)`), so dropping them all is wrong. Only lines that open
+  with a section/singer label or contain a production term go; ambiguous words (`beat`, `voice`) keep the line, because
+  losing a sung line is worse than keeping a note, and skipped lines are shown. `[Header] (…)` is always a header.
+  Over 9 songs accuracy is unchanged (≤0.3 s: `fast` 70.4 → 69.9 %, `accurate` 73.9 → 73.6 %); *Works On My Machine*
+  lost 3-4 lines, its recognizer prompt having changed, and *맨발* gained. The point is clean output, not accuracy.
+
+### GUI editor decisions
+
+- **Logic in `ops.rs`, Tauri only in `lib.rs`**, as in MasterQ, so the operations are unit-tested without a window.
+- **Models stay loaded** in an `Engine` between runs (recognizer reloaded only when model or GPU changes); a missing
+  model is downloaded with progress instead of failing, since a GUI user cannot pass `--download`.
+- **Edits keep the aligner's confidence.** A line edited by hand is marked (✓) and leaves the review list for the
+  session, but the saved `confidence` stays what the aligner measured. An earlier draft set it to 1.0, which made the
+  aligner's own 1.0 lines look hand-checked.
+- **Words and syllables are remapped linearly** into the new line span when a line moves, so word-level exports stay
+  consistent without re-aligning.
+- **Word mode reuses the line keys** (2026-12-21) instead of adding a second set: one toggle decides whether they act on
+  the line or the selected word. A word in the way is pushed, a previous word that touched the moved start keeps
+  touching it, and the line's span follows its first and last word (its tail is kept). Dragging never pushes. Checked
+  with 4,000 random edits on a real syllable timeline: order, containment and line spans always held.
+- **Tapping a line cuts only the tail of the previous one** when its last word already ended; it used to re-scale all of
+  that line's words, which would undo word edits. Undo also restores the ✓ marks.
+- **Lines stay in order.** A line moved past a neighbour pushes the neighbours (keeping their length, without marking
+  them as edited); a start typed past the end moves the whole line.
+- **CLI install from the app** (2026-12-21, the design of MasterQ R13): the app carries the CLI (Tauri `externalBin`), so
+  it works offline and versions cannot drift. It is copied, not linked, since an AppImage's mount path changes. A
+  receipt with the copy's SHA-256 tells the app's own file from anyone else's; others are never removed. `PATH` is only
+  read (from the login shell, because an app started from the Dock does not inherit it) and never edited.
+  - `externalBin` is in `tauri.bundle.conf.json`: in the main config, a missing binary breaks every `cargo build`.
+  - Tested with a quarantined copy of the real `.app`: running the bundled CLI is blocked there, so the app uses its own
+    version number instead of asking the file, and copies bytes only (`fs::copy` can carry the quarantine mark along).
+- **In-app updates** (2026-12-21, `tauri-plugin-updater`): `latest.json` on the GitHub release, checked at start,
+  installed only on request, since a restart would lose unsaved edits (asked again after the download).
+  - `requireSignedVersion` is on: `latest.json` itself is not signed, so without it an old, validly signed package could be
+    offered as a new version.
+  - Off outside an installed app (and without a public key): under `cargo run` the updater would replace `target/release`.
+  - `tauri build` reads `TAURI_SIGNING_PRIVATE_KEY` (key or file path), not the `_PATH` variable that `signer sign` takes.
+  - Run on macOS with two real builds and a local server: 0.1.0 became 0.1.1 and restarted; an altered package and an
+    old one announced as new were refused and left the app intact.
+  - **Losing the private key ends updates** for every installed copy: they accept only that key.
+- **Release workflow** (2026-12-22, `release.yml`, based on MasterQ's): one job per OS builds the CLI archives and, with
+  `scripts/bundle_gui.py`, the installers. Unlike MasterQ's, a failed installer stops the release.
+  - whisper.cpp tunes itself for the build machine's CPU by default, so a release could crash elsewhere; cross-compiled for
+    Intel Macs it drops all vector code instead. The workflow fixes the baseline through `GGML_*` variables: AVX2, Apple M1.
+  - Windows links the C/C++ runtimes statically: whisper.cpp would need the Visual C++ redistributable. `package.sh` checks.
+  - A universal app needs a universal CLI inside (`lipo`), named after all three targets for Tauri.
+  - The signing key is the owner's `~/.tauri/lyricq.key`, its password is in the macOS Keychain (`lyricq-updater-key`).
+- **Repository and branch rules** (2026-12-22): public at `emotionq-labs/lyricq`, with MasterQ's settings copied through the
+  GitHub API: default branch `develop`, merge commits only, `main` and `develop` need a PR with the three CI checks and
+  `branch-policy`, administrators included. `main` starts at the first commit, like MasterQ's. The organization is on
+  the free plan, where only public repositories can have branch protection.
+- **Export never overwrites by default** and checks every target before writing any.
+- Tested with a mocked `window.__TAURI__` in Chromium (Playwright): tap, nudge, undo/redo, edge drag (100 px →
+  expected ms exactly), table edits, export arguments, save, light/dark screenshots. The real window has only been
+  launched, not driven: WKWebView cannot be automated here.
 
 ## M0 measurements (2026-12-19)
 
@@ -89,6 +199,115 @@ Conclusions:
 - DTW onsets lag sung onsets consistently (~+0.45 s); t0 onsets are unbiased but noisy. The −400 ms correction is
   deliberately conservative and is based on one song — re-check it when more reference songs exist.
 
+## Vocal separation measurements (2026-12-19)
+
+Same song and reference. Line start ≤0.3 s / ≤0.5 s / ≤1 s; time for the whole run.
+
+| Model | Device | Full mix | Separated + onset snapping |
+|---|---|---|---|
+| `small` | CPU | 75.0 / 94.2 / 100 %, MAE 0.19 s, 11 s | 75.0 / 92.3 / 98.1 %, MAE 0.23 s, 16 s |
+| `small` | GPU (Metal) | 75.0 / 96.2 / 100 %, 3.7 s | 82.7 / 94.2 / 98.1 %, MAE 0.21 s, 9.6 s |
+| `large-v3-turbo` | CPU | 50.0 / 55.8 / 63.5 % (repetition loop), 58 s | **88.5 / 98.1 / 98.1 %, MAE 0.19 s**, 46 s |
+| `large-v3-turbo` | GPU (Metal) | 78.8 / 88.5 / 94.2 %, 17 s | 82.7 / 96.2 / 98.1 %, MAE 0.17 s, 20 s |
+
+Steps on the way (`small`, CPU, separated): no fixes 75.0 / 90.4 / 96.2 % (two lines 3–6 s off) → leading-silence
+skip + score-based retry 65.4 / 90.4 / 98.1 % → + onset snapping 75.0 / 92.3 / 98.1 %.
+
+Conclusions:
+- Separation helps most where the mix confuses the recognizer; with `small` on this song it is neutral overall.
+- The remaining ±1 s miss with `small` is a DTW failure: after the long held "이야" at 190 s, the token " You" gets an
+  onset 3 s early, inside the reverb tail, so the VAD cannot catch it.
+- Onset snapping fixed 10 lines that follow a pause (errors +0.3–0.6 s → ≤0.14 s). Lines inside continuous singing
+  keep the systematic +0.3–0.4 s lag.
+- Line-level target (≥95 % within 0.3 s) is still not met; best is 88.5 %.
+
+## Benchmark (2026-12-19)
+
+Eight songs by the owner with hand-made line timelines (488 lines; Korean, English and mixed; ballad, trot, pop, a
+repetitive novelty song): *당신이라는 기적*, *너를 좋아하던 나에게*, *마지막 사진*, *그날의 신호 (트로트 버전)*,
+*The Last Song Tonight*, *맨발*, *행성의 자격*, *Works On My Machine*. The manifest and the songs stay outside the
+repository. `fast` on CPU, `accurate` on Metal. Line start ≤0.3 s / ≤0.5 s / ≤1 s over all lines.
+
+| Build | `fast` | `accurate` | *Works On My Machine*, `fast` |
+|---|---|---|---|
+| before (vocal separation commit) | 78.3 / 87.7 / 92.0 % | 83.6 / 91.6 / 94.9 % | 50.0 / 53.8 / 57.7 % |
+| + gap pass | 81.1 / 90.6 / 95.5 % | 84.0 / 92.2 / 95.9 % | 66.7 / 70.5 / 79.5 % |
+| gap pass, only where lyrics seem missing | 79.7 / 89.1 / 93.9 % | — | 59.0 / 62.8 / 69.2 % |
+| gap pass with a lyrics prompt | 79.9 / 89.1 / 94.3 % | 83.0 / 91.0 / 95.5 % | 61.5 / 65.4 / 73.1 % |
+| gap pass with 1.5 s context | 79.9 / 89.8 / 94.3 % | — | 60.3 / 65.4 / 71.8 % |
+| **final: gap pass + single-segment windows** | **80.9 / 90.4 / 94.9 %** | **83.0 / 91.4 / 95.5 %** | 65.4 / 69.2 / 75.6 % |
+
+Later experiments on the same benchmark, both dropped:
+
+| Experiment | `fast` | `accurate` | Time (`fast`) |
+|---|---|---|---|
+| per-line local re-alignment: 4 s window around each line start, line as prompt, onset taken from it | 78.9 / 89.8 / 95.1 % | — | 439 s |
+| same, average of both onsets | 80.1 / 90.8 / 95.1 % | — | 431 s |
+| gap pass packed into ≤30 s buffers joined by 1 s silence | 78.3 / 87.9 / 92.0 % | 82.4 / 91.0 / 94.1 % | 152 s |
+
+A short window does not make whisper's DTW onset sharper; it only costs 2.6× time. Packed gaps lose the context
+whisper needs: *Works On My Machine* fell back to the pre-gap-pass level (±1 s 57.7 %) and *마지막 사진* `accurate`
+dropped from 96.4 % to 85.7 % within 1 s, for a 10 % time saving.
+
+**Skipping unvoiced gaps (kept).** On the full mix every gap measures ~100 % voiced (the energy VAD hears the band),
+so nothing can be skipped with `fast`. On the vocal stem, the 6 of 33 gaps voiced <30 % all returned only
+hallucinations ("Thank you.", "You're welcome.", "아"). Skipping them with `accurate`: same accuracy (83.0 / 91.4 /
+95.5 %), 197.5 → 190–195 s; that is within run-to-run noise (unchanged `fast` runs vary 157–167 s), so the gain is
+fewer hallucinated tokens, not speed. A 50 % threshold drops a sung gap in *Works On My Machine* (95.1 % within 1 s), hence 30 %.
+
+**Where the remaining misses are** (`accurate`, 83 of 488 lines beyond 0.3 s): 48 late, 35 early, mostly 0.3–0.5 s,
+i.e. just outside the threshold on both sides. ~70 % of them have confidence ≥0.85, so gating a correction on low
+confidence can win ~3 points at most (lines <0.7: 45 lines, ~14 misses). The gap before a line barely matters
+(16 % misses after <100 ms, 19–23 % after longer pauses). With `fast`, 74 % of lines with confidence <0.5 miss, but the
+full mix gives no usable voice onset. R1 is at a plateau with the whisper backend; the CTC backend (frame-level
+emissions) is the next real lever.
+
+Per song (final, `fast`, ≤0.3 s): 75.0, 75.0, 78.6, 89.5, 90.5, 86.0, 91.8, 65.4 %. Total time for the 8 songs: 167 s
+`fast` (was 118 s: the gap pass re-recognizes instrumental breaks too), 198 s `accurate`.
+
+Conclusions:
+- The ≥95 % within 0.3 s target is far away (81–83 %); ±1 s is ~95 %. Most remaining misses are +0.3–0.8 s late line
+  starts and a few lines several seconds off in repetitive sections.
+- Single-segment decoding costs a little accuracy against the plain gap pass (`accurate` 95.9 → 95.5 % within 1 s) but
+  prevents a crash; correctness first.
+- *Don't Skip Me* (English, no reference): `fast` and `accurate` agree within 0.3 s on 48 of 53 lines; it crashed
+  `accurate` before the whisper.cpp workaround.
+
+### Voice start calibration (2026-12-21)
+
+The owner re-timed *Don't Skip Me* by ear (CapCut, 30 fps, 53 lines). Against it lyricq was early on every line but
+one (0 ms), median 0.21-0.23 s. The audio files have no offset between them. On the vocal stem the extra time is the
+singer's breath: the energy onset and the corrected DTW onset both sit on the inhale, and the reference sits on the
+first voiced sound after it.
+
+First voiced (periodic, ≥60 ms) sound near each line start, medians over the lines that have one:
+
+| | *Don't Skip Me* | 8 older references |
+|---|---|---|
+| voiced sound − lyricq start | +0.29 s | +0.19 to +0.27 s |
+| reference − voiced sound | −0.06 s | −0.11 to −0.42 s |
+
+So lyricq started before the voice in **all 9 songs**; the older references simply place lines earlier too, each by a
+different amount, and the −400 ms DTW correction had been fitted to one of them. The fix is one constant,
+`VOICE_START_SHIFT_MS = 200`, added to every time after snapping. `--offset -200` gives the old lead-in back.
+
+Within 0.1 / 0.3 / 0.5 / 1 s on *Don't Skip Me*, and within 0.3 / 0.5 / 1 s against the 8 older references:
+
+| Build | *Don't Skip Me* `accurate` | 8 songs `fast` | 8 songs `accurate` |
+|---|---|---|---|
+| before | 7.5 / 84.9 / 90.6 / 96.2 % | 83.8 / 92.4 / 96.5 % | 83.0 / 91.4 / 95.5 % |
+| +200 ms | 75.5 / 88.7 / 94.3 / 96.2 % | 68.4 / 85.5 / 96.3 % | 72.3 / 86.5 / 95.3 % |
+
+The drop on the older references is the change of convention, not worse alignment: a constant shift leaves the spread
+of errors within a song unchanged. `bench.py` now also prints `c≤0.2` (within 0.2 s after removing the song's median
+error) to compare builds across references with different habits.
+
+Tried and dropped: snapping to energy rises after the start (leave-one-song-out 59.5 / 81.0 % within 0.2 / 0.3 s against
+64.5 / 83.2 % unchanged); snapping to the voiced onset (8 songs centred, ≤0.2 s: 70 → 75 % at best, but no better than
+the constant on *Don't Skip Me*), worth another look together with a CTC backend.
+
+Reference rows 12 (start after its end) and 31 (`01:53.23`, voice at 1:52.7) look like typos; they stay in the numbers.
+
 ## Pitfalls
 
 - **Whisper repetition loops.** With the lyrics prompt, `large-v3-turbo` replayed "You're my hero, my only one who's in
@@ -99,6 +318,26 @@ Conclusions:
   12 s later; the word then starts in the intro. Fixed by keeping the largest character cluster per word.
 - **Word ends are less reliable than starts.** DTW gives onsets; ends come from the next onset or whisper `t1`.
   Legato gap closing helps inside a line; the last word of a line can be too short.
+- **Whisper gives up on windows that open with long silence.** Separated vocals are silent for the first 15 s of the
+  test song; whisper returned one token for the whole first 30 s window and nothing on retries. Recognition windows now
+  start 1 s before the first voiced frame.
+- **More matches is not better.** The prompt-less retry transcribed "Hero, hero" as "히로 히로" and matched more words
+  elsewhere, replacing the correct prompt-based matches. The retry is now chosen by confidence-weighted coverage.
+- **Local energy rises are not voice onsets.** Snapping line starts to the biggest energy rise within 0.6–1 s
+  made every configuration worse (±0.3 s 65 % → 40–50 %): syllables of the previous words rise too. Only onsets after
+  real silence (VAD) are used.
+- **CPU and GPU runs differ.** Whisper results are deterministic per device but not across devices; `large-v3-turbo`
+  on the full mix looped on CPU and not on Metal. Compare configurations on the same device.
+- **whisper.cpp aborts on very short segments with DTW.** When a decode pass advances less than ~0.14 s, the DTW
+  median filter (width 7) has fewer frames than its width and `WHISPER_ASSERT(filter_width < a->ne[2])` aborts the
+  process (exit 134, no message: whisper logs go to the `log` crate). Seen on a prompted 30.08 s retry window of
+  *Don't Skip Me* with `large-v3-turbo`. Windows of ≤30 s are now decoded as one segment and longer retry windows split.
+  Find such crashes with `lldb --batch -o run -k "bt 30" -k quit -- target/release/examples/m0 ...`.
+- **Whisper skips repeated phrases.** In a chorus that repeats one line four times, whisper wrote it once and moved on,
+  leaving 4–8 s gaps without tokens; the few stray tokens then anchored the wrong repeats and the lines between collapsed
+  onto one time. The gap pass fixes part of it (*Works On My Machine* ±1 s 58 → 76 %).
+- **Reference CSVs are not always clean.** One had a time typed as `02:03:467`; references can split lines differently
+  from the lyrics file. `eval_lines.py` pairs lines by text; fix typos in a scratch copy, never in the owner's files.
 - **Local release builds** may print `stripping debug info with rust-objcopy failed` when the rustup toolchain is
   incomplete; harmless for the binary.
 - **Never write into the user's music folders while testing**: point `-o` at a scratch directory (the default output
