@@ -13,6 +13,7 @@
 - `lyricq-gui`: 앱에서 `lyricq` 명령을 설치·업데이트·제거. `scripts/bundle_gui.py`는 이 명령을 넣은 앱을 빌드.
 - `lyricq-gui`: 서명된 GitHub 릴리스로 앱 업데이트. 사용자가 누를 때만 설치하고, 시작할 때 확인하는 기능은 끌 수 있음.
   `scripts/update_manifest.py`가 릴리스에 필요한 `latest.json`을 만듦.
+- LyricQ 로고와 앱 아이콘.
 - `lyricq-core`: 가사-음원 정렬 엔진 — 오디오 디코딩(WAV/FLAC/MP3/M4A/OGG), DTW 토큰 타임스탬프를 쓰는 Whisper
   (whisper.cpp) 인식기, 인식 결과와 가사의 글자 단위 semi-global 정렬, 동떨어진 매칭 제거, 매칭이 안 된 줄의 두 번째
   인식 패스, 환각(같은 시각에 몰린 토큰) 필터, 에너지 기반 VAD와 보간.

@@ -1,4 +1,4 @@
-# LyricQ
+# <img src="assets/logo.png" alt="LyricQ" width="360" />
 
 **English** · [한국어](README.ko.md)
 
@@ -32,6 +32,8 @@ LyricQ always runs on the CPU unless you pass `--gpu` (which needs a build with 
 Prebuilt binaries and installers will be published with the first release.
 
 ## Desktop editor (GUI)
+
+<img src="assets/app-icon.png" alt="LyricQ app icon" width="96" align="right" />
 
 ```bash
 cargo run --release -p lyricq-gui --features metal   # macOS with GPU; drop --features metal elsewhere
