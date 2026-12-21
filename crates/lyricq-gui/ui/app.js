@@ -123,6 +123,7 @@ async function runAlign() {
   $("bar").value = 0;
   $("status").textContent = "starting…";
   try {
+    state.skipped = "";
     const tl = await invoke("align", {
       req: {
         audio: state.audio,
@@ -135,7 +136,7 @@ async function runAlign() {
     });
     state.jsonPath = null;
     setTimeline(tl);
-    $("status").textContent = `${tl.lines.length} lines, mean confidence ${meanConf(tl).toFixed(2)}`;
+    $("status").textContent = `${tl.lines.length} lines, mean confidence ${meanConf(tl).toFixed(2)}${state.skipped ? ` · not aligned (performance notes): ${state.skipped}` : ""}`;
     state.caps = await invoke("capabilities");
     fillPresets();
   } catch (e) {
@@ -765,6 +766,10 @@ async function init() {
 
   await listen("align://progress", (e) => {
     const { stage, pct, detail } = e.payload;
+    if (stage === "skipped") {
+      state.skipped = detail;
+      return;
+    }
     $("bar").value = pct;
     $("status").textContent = `${STAGE_LABEL[stage] || stage}${detail ? ` ${detail}` : ""} ${Math.round(pct)}%`;
   });

@@ -99,7 +99,9 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically. For 
 ## Lyrics input
 
 - **`.txt`**: one lyric line per line, a blank line starts a new stanza. Section headers on their own line
-  (`[Verse]`, `[Chorus]`) and trailing repeat markers (`(x2)`, `×3`) are not aligned.
+  (`[Verse]`, `[Chorus]`) and trailing repeat markers (`(x2)`, `×3`) are not aligned. Neither are performance notes in parentheses on their
+  own line (`(Duet)`, `(soft piano)`) or after a header (`[Chorus] (Duet)`) (the former are listed after the run). Sung
+  parentheses such as `(ooh yeah)` stay, and so do notes lyricq does not recognize: delete those from the file.
 - **`.lrc`**: existing timestamps and Enhanced LRC word tags are discarded and the text is re-aligned;
   `[ti:] [ar:] [al:]` are kept.
 - **`.md`**: headings are section headers; list markers, emphasis and inline code are stripped; code blocks,

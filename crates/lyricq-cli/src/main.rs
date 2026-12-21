@@ -482,7 +482,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
             stem(audio)
         };
         let started = Instant::now();
-        let result = (|| -> Result<(Timeline, Vec<PathBuf>)> {
+        let result = (|| -> Result<(Timeline, Vec<PathBuf>, Vec<String>)> {
             let lyrics = lyrics::read(lyrics_path, popts)?;
             let tl = pipeline::align_file(
                 audio,
@@ -500,11 +500,11 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                 &wopts,
                 args.overwrite,
             )?;
-            Ok((tl, written))
+            Ok((tl, written, lyrics.skipped))
         })();
         clear_progress(!args.quiet);
         match result {
-            Ok((tl, written)) => {
+            Ok((tl, written, skipped)) => {
                 let mean = tl.mean_confidence();
                 if args.fail_under.is_some_and(|t| mean < t) {
                     low = true;
@@ -520,6 +520,9 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                         mean,
                         started.elapsed().as_secs_f64()
                     );
+                    if !skipped.is_empty() {
+                        println!("  not aligned (performance notes): {}", skipped.join(" "));
+                    }
                     if !review.is_empty() {
                         println!("  review {} line(s):", review.len());
                         for (idx, l) in &review {
@@ -540,6 +543,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                     "lines": tl.lines.len(),
                     "mean_confidence": (f64::from(mean) * 100.0).round() / 100.0,
                     "review_lines": review.iter().map(|(i, _)| i + 1).collect::<Vec<_>>(),
+                    "skipped_notes": skipped,
                     "language": tl.language,
                     "model": tl.engine.model,
                     "separation": tl.engine.separation,

@@ -118,6 +118,13 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
 - **`no_context` is on** for Whisper windows (no measurable change on the test song; reduces carry-over of
   hallucinated text in principle).
 
+- **Performance notes in parentheses are skipped by vocabulary** (2026-12-21): the owner's lyrics mix notes (`(Duet)`,
+  `(soft piano)`) with sung parentheses (`(oh shine on, my boy)`), so dropping them all is wrong. Only lines that open
+  with a section/singer label or contain a production term go; ambiguous words (`beat`, `voice`) keep the line, because
+  losing a sung line is worse than keeping a note, and skipped lines are shown. `[Header] (…)` is always a header.
+  Over 9 songs accuracy is unchanged (≤0.3 s: `fast` 70.4 → 69.9 %, `accurate` 73.9 → 73.6 %); *Works On My Machine*
+  lost 3-4 lines, its recognizer prompt having changed, and *맨발* gained. The point is clean output, not accuracy.
+
 ### GUI editor decisions
 
 - **Logic in `ops.rs`, Tauri only in `lib.rs`**, as in MasterQ, so the operations are unit-tested without a window.

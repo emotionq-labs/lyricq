@@ -227,6 +227,13 @@ impl Engine {
         let level =
             Level::parse(&req.level).ok_or_else(|| format!("unknown level `{}`", req.level))?;
         let lyrics = lyrics::read(&req.lyrics, ParseOptions { parts: req.parts }).map_err(err)?;
+        if !lyrics.skipped.is_empty() {
+            report(Progress {
+                stage: "skipped",
+                pct: 0.0,
+                detail: lyrics.skipped.join(" "),
+            });
+        }
         let gpu = req.gpu && GPU_BUILD;
 
         let info = models::find_or_err(preset.model_name()).map_err(err)?;
