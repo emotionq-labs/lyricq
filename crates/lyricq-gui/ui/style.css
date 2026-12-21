@@ -13,8 +13,8 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
-h1 { margin: 0; font-size: 22px; letter-spacing: -0.5px; }
-h1 .q { color: var(--accent); }
+h1 { margin: 0; }
+h1 img { display: block; }
 .theme { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 h2 { margin: 0 0 10px; font-size: 15px; }
 .tag { font-size: 12px; color: var(--accent); }

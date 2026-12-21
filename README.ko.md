@@ -1,4 +1,4 @@
-# LyricQ
+# <img src="assets/logo.png" alt="LyricQ" width="360" />
 
 [English](README.md) · **한국어**
 
@@ -28,6 +28,8 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: Apple GPU 지
 미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다.
 
 ## 데스크톱 편집기 (GUI)
+
+<img src="assets/app-icon.png" alt="LyricQ 앱 아이콘" width="96" align="right" />
 
 ```bash
 cargo run --release -p lyricq-gui --features metal   # macOS GPU 사용. 다른 OS에서는 --features metal 빼기

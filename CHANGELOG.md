@@ -15,6 +15,7 @@ project uses [Semantic Versioning](https://semver.org/).
   the command inside.
 - `lyricq-gui`: in-app updates from signed GitHub releases, installed only when you ask; the check at start can be
   turned off. `scripts/update_manifest.py` writes the `latest.json` a release needs.
+- LyricQ logo and app icon.
 - `lyricq-core`: lyrics-to-audio alignment engine — audio decoding (WAV/FLAC/MP3/M4A/OGG), Whisper (whisper.cpp)
   recognizer with DTW token timestamps, semi-global character alignment of the transcript against the lyrics,
   outlier rejection, a second recognition pass for unmatched lines, hallucination (collapsed timestamp) filtering,
