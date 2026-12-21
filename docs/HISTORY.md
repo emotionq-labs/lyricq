@@ -11,11 +11,12 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | Date | Version | What |
 |---|---|---|
 | 2026-12-19 | — | Plan written and confirmed (`docs/PLAN*.md`) |
-| 2026-12-19 | 0.1.0 (unreleased) | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
-| 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
-| 2026-12-19 | 0.1.0 (unreleased) | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
-| 2026-12-19 | 0.1.0 (unreleased) | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
-| 2026-12-21 | 0.1.0 (unreleased) | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
+| 2026-12-19 | 0.1.0 | M0 feasibility + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
+| 2026-12-19 | 0.1.0 | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
+| 2026-12-19 | 0.1.0 | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
+| 2026-12-19 | 0.1.0 | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
+| 2026-12-21 | 0.1.0 | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
+| 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
 
 ## Architecture
 

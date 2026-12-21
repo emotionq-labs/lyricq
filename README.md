@@ -13,14 +13,29 @@ macOS, Windows and Linux.
 - **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
   share `lyricq-core`.
 
-> Status: `0.1.0` (unreleased). Lines start where the voice does: against a song timed by ear,
+> Status: `0.1.0`, the first release. Lines start where the voice does: against a song timed by ear,
 > 88.7 % of line starts are within 0.3 s and 96.2 % within 1 s with `accurate` (one song; more numbers in
 > [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`. The GUI
-> editor is a first version: build it from source.
+> editor is a first version.
 
 ## Install
 
-Build from source (Rust stable, CMake and a C/C++ toolchain, needed to build whisper.cpp):
+Download from the [latest release](https://github.com/emotionq-labs/lyricq/releases/latest). The app includes the `lyricq`
+command and can install it for you.
+
+| | App | Command only |
+|---|---|---|
+| macOS 11+ (Apple silicon, Intel) | `…-universal-apple-darwin.dmg` | `…-apple-darwin.tar.gz` |
+| Windows (64-bit) | `…-setup.exe` or `.msi` | `…-windows-msvc.zip` |
+| Linux (64-bit) | `.AppImage` or `.deb` | `…-linux-gnu.tar.gz` |
+
+- The files are not signed with an Apple or Microsoft certificate yet. macOS: open the app once, then allow it under
+  *System Settings → Privacy & Security → Open Anyway*. Windows: *More info → Run anyway*.
+- Windows and Linux need a processor with AVX2 (most since 2013). On older ones, build from source.
+
+### Build from source
+
+Needs Rust stable, CMake and a C/C++ toolchain (for whisper.cpp):
 
 ```bash
 cargo install --path crates/lyricq-cli                    # CPU only
@@ -28,9 +43,6 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: adds Apple GP
 ```
 
 LyricQ always runs on the CPU unless you pass `--gpu` (which needs a build with GPU support).
-
-Prebuilt binaries and installers will be published with the first release: macOS 11 or later (Apple silicon and Intel), and
-64-bit Windows and Linux on a processor with AVX2 (most since 2013). On older processors, build from source.
 
 ## Desktop editor (GUI)
 

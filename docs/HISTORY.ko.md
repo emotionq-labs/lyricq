@@ -11,11 +11,12 @@
 | 날짜 | 버전 | 내용 |
 |---|---|---|
 | 2026-12-19 | — | 기획서 작성·확정(`docs/PLAN*.md`) |
-| 2026-12-19 | 0.1.0(미출시) | M0 기술 검증 + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
-| 2026-12-19 | 0.1.0(미출시) | 보컬 분리(ROADMAP R1): tract로 실행하는 KUIELab MDX-Net, `accurate` 프리셋, 시작점 보정 |
-| 2026-12-19 | 0.1.0(미출시) | 8곡 벤치마크(`scripts/bench.py`), 빈 구간 재인식, whisper.cpp DTW abort 회피 |
-| 2026-12-19 | 0.1.0(미출시) | GUI 편집기 첫 버전(ROADMAP R4): 정렬, 파형, 탭 싱크, 드래그, undo, 저장, 내보내기 |
-| 2026-12-21 | 0.1.0(미출시) | 소유자의 *Don't Skip Me* 정답지로 목소리 시작 보정(+200 ms) |
+| 2026-12-19 | 0.1.0 | M0 기술 검증 + M1 CLI MVP: `lyricq-core`, `lyricq` CLI |
+| 2026-12-19 | 0.1.0 | 보컬 분리(ROADMAP R1): tract로 실행하는 KUIELab MDX-Net, `accurate` 프리셋, 시작점 보정 |
+| 2026-12-19 | 0.1.0 | 8곡 벤치마크(`scripts/bench.py`), 빈 구간 재인식, whisper.cpp DTW abort 회피 |
+| 2026-12-19 | 0.1.0 | GUI 편집기 첫 버전(ROADMAP R4): 정렬, 파형, 탭 싱크, 드래그, undo, 저장, 내보내기 |
+| 2026-12-21 | 0.1.0 | 소유자의 *Don't Skip Me* 정답지로 목소리 시작 보정(+200 ms) |
+| 2026-12-22 | 0.1.0 | 첫 릴리스: macOS, Windows, Linux용 CLI와 앱, 앱에서 CLI 설치와 업데이트 |
 
 ## 구조
 

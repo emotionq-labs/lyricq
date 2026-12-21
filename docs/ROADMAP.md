@@ -2,7 +2,7 @@
 
 **English** · [한국어](ROADMAP.ko.md)
 
-State as of **2026-12-19** (unreleased `0.1.0`: M0 + M1 CLI MVP + vocal separation). Read [HISTORY.md](HISTORY.md) first for what exists
+State as of **2026-12-22** (`0.1.0`: CLI and GUI editor). Read [HISTORY.md](HISTORY.md) first for what exists
 and why. Within each group, higher items come first; no item promises a version. Finishing an item means moving it
 into `HISTORY.md` and deleting it here, in the same pull request.
 
@@ -48,8 +48,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 ## 3. Release and distribution (M4)
 
 ### R5. Release
-- Publish `v0.1.0` (steps in `CONTRIBUTING.md`; the workflow and in-app updates are ready, see `HISTORY.md`). Then run the
-  downloaded app and CLI on real Windows and Linux machines and on an Intel Mac, GPU option included.
+- Run the downloaded `0.1.0` app and CLI on real Windows and Linux machines and on an Intel Mac, GPU option included.
 - After the second release: update an installed copy from the first one on each system; only macOS was tried, locally.
 - Homebrew tap (formula + cask), crates.io (`lyricq-core`, `lyricq-cli`), later winget/Scoop.
 
