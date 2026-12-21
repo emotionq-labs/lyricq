@@ -12,7 +12,9 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Why:** on the 8-song benchmark line starts are within 0.3 s for 81 % (`fast`) / 83 % (`accurate`) of lines,
   within 1 s for ~95 % (target ≥95 % within 0.3 s). What is left: line starts 0.3–0.8 s late, and a few lines seconds
   off in highly repetitive sections.
-- **Tried and dropped** (numbers in `HISTORY.md`): a line-start offset, energy-rise snapping, spectral-flux snapping,
+- **2026-12-21:** every time moved +200 ms so lines start on the voice (*Don't Skip Me*: median error 0.21 → 0.06 s). The
+  figures above predate it; the older references start lines before the voice and need re-timing to the same rule.
+- **Tried and dropped** (numbers in `HISTORY.md`): energy-rise snapping, spectral-flux snapping,
   whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
   re-alignment in a short window.
 - **Status:** plateau with the whisper backend (analysis in `HISTORY.md`: misses are spread just outside ±0.3 s and

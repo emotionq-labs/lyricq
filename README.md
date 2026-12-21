@@ -13,8 +13,9 @@ macOS, Windows and Linux.
 - **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
   share `lyricq-core`.
 
-> Status: `0.1.0` (unreleased). On an 8-song benchmark (Korean, English, mixed) line starts are within 0.3 s for 81 %
-> (`fast`) / 83 % (`accurate`) of lines and within 1 s for ~95 % (see [docs/HISTORY.md](docs/HISTORY.md)). The GUI
+> Status: `0.1.0` (unreleased). Lines start where the voice does: against a song timed by ear,
+> 88.7 % of line starts are within 0.3 s and 96.2 % within 1 s with `accurate` (one song; more numbers in
+> [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`. The GUI
 > editor is a first version: build it from source.
 
 ## Install

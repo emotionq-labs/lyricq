@@ -15,6 +15,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | 0.1.0 (unreleased) | Vocal separation (ROADMAP R1): KUIELab MDX-Net via tract, preset `accurate`; onset snapping |
 | 2026-12-19 | 0.1.0 (unreleased) | 8-song benchmark (`scripts/bench.py`), gap re-recognition, whisper.cpp DTW abort workaround |
 | 2026-12-19 | 0.1.0 (unreleased) | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
+| 2026-12-21 | 0.1.0 (unreleased) | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
 
 ## Architecture
 
@@ -66,6 +67,7 @@ scripts/bench.py         runs `lyricq align` over a manifest of reference songs 
    a 300 ms tail to line ends.
 9. Vocal stem only: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
    of its recognized start.
+10. Add 200 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
 
 ### Vocal separation
 
@@ -107,7 +109,9 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   both the most accurate result and the fix for the CPU repetition loop (table below).
 - **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
   mistaken for the voice.
-- **No line-start offset.** Over 8 songs an extra shift of line starts makes ≤0.3 s worse (0 ms 83.7 %, −50 ms 83.4 %,
+- **Lines start on the voice** (owner's reference, 2026-12-21): +200 ms on every time, see "Voice start calibration".
+  This replaces the next decision, which was measured against references that start lines before the voice.
+- **No line-start offset** (superseded). Over 8 songs an extra shift of line starts makes ≤0.3 s worse (0 ms 83.7 %, −50 ms 83.4 %,
   −100 ms 78.3 %, `fast`); per-song median errors range from −0.12 s to +0.12 s, so there is no common bias left to
   remove. On the first song alone −100 ms looked like +11 points: one song is not enough to tune anything.
 - **Gap pass without prompt and without extra context**: both variants measured worse (table below).
@@ -227,6 +231,41 @@ Conclusions:
   prevents a crash; correctness first.
 - *Don't Skip Me* (English, no reference): `fast` and `accurate` agree within 0.3 s on 48 of 53 lines; it crashed
   `accurate` before the whisper.cpp workaround.
+
+### Voice start calibration (2026-12-21)
+
+The owner re-timed *Don't Skip Me* by ear (CapCut, 30 fps, 53 lines). Against it lyricq was early on every line but
+one (0 ms), median 0.21-0.23 s. The audio files have no offset between them. On the vocal stem the extra time is the
+singer's breath: the energy onset and the corrected DTW onset both sit on the inhale, and the reference sits on the
+first voiced sound after it.
+
+First voiced (periodic, ≥60 ms) sound near each line start, medians over the lines that have one:
+
+| | *Don't Skip Me* | 8 older references |
+|---|---|---|
+| voiced sound − lyricq start | +0.29 s | +0.19 to +0.27 s |
+| reference − voiced sound | −0.06 s | −0.11 to −0.42 s |
+
+So lyricq started before the voice in **all 9 songs**; the older references simply place lines earlier too, each by a
+different amount, and the −400 ms DTW correction had been fitted to one of them. The fix is one constant,
+`VOICE_START_SHIFT_MS = 200`, added to every time after snapping. `--offset -200` gives the old lead-in back.
+
+Within 0.1 / 0.3 / 0.5 / 1 s on *Don't Skip Me*, and within 0.3 / 0.5 / 1 s against the 8 older references:
+
+| Build | *Don't Skip Me* `accurate` | 8 songs `fast` | 8 songs `accurate` |
+|---|---|---|---|
+| before | 7.5 / 84.9 / 90.6 / 96.2 % | 83.8 / 92.4 / 96.5 % | 83.0 / 91.4 / 95.5 % |
+| +200 ms | 75.5 / 88.7 / 94.3 / 96.2 % | 68.4 / 85.5 / 96.3 % | 72.3 / 86.5 / 95.3 % |
+
+The drop on the older references is the change of convention, not worse alignment: a constant shift leaves the spread
+of errors within a song unchanged. `bench.py` now also prints `c≤0.2` (within 0.2 s after removing the song's median
+error) to compare builds across references with different habits.
+
+Tried and dropped: snapping to energy rises after the start (leave-one-song-out 59.5 / 81.0 % within 0.2 / 0.3 s against
+64.5 / 83.2 % unchanged); snapping to the voiced onset (8 songs centred, ≤0.2 s: 70 → 75 % at best, but no better than
+the constant on *Don't Skip Me*), worth another look together with a CTC backend.
+
+Reference rows 12 (start after its end) and 31 (`01:53.23`, voice at 1:52.7) look like typos; they stay in the numbers.
 
 ## Pitfalls
 

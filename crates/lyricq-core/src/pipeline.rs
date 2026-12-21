@@ -602,9 +602,15 @@ fn assemble(
     if opts.level == Level::Line {
         tl.truncate_to(Level::Line);
     }
-    tl.apply_offset(opts.offset_ms);
+    tl.apply_offset(VOICE_START_SHIFT_MS + opts.offset_ms);
     Ok(tl)
 }
+
+/// Added to every timestamp so lines start when the voice does. Recognizer onsets (after the DTW
+/// correction) and energy onsets both land on the breath before a phrase: over 9 songs they
+/// precede the first voiced sound by 190-290 ms (docs/HISTORY.md, "Voice start calibration").
+/// `offset_ms = -200` restores the earlier, subtitle-style lead-in.
+pub const VOICE_START_SHIFT_MS: i64 = 200;
 
 /// On an isolated vocal stem, a voice onset (silence → voice) shortly before or at a line's
 /// first word is a more precise start than the recognizer's, which tends to be late. Only
@@ -724,11 +730,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tl.lines.len(), 2);
-        assert_eq!(tl.lines[0].start_ms, 1000);
-        assert_eq!(tl.lines[0].end_ms, 2500);
-        assert_eq!(tl.lines[1].start_ms, 5000);
+        // Token times plus VOICE_START_SHIFT_MS (and the 300 ms tail for the line end).
+        assert_eq!(tl.lines[0].start_ms, 1200);
+        assert_eq!(tl.lines[0].end_ms, 2700);
+        assert_eq!(tl.lines[1].start_ms, 5200);
         assert_eq!(tl.lines[0].words[0].syllables.len(), 2);
-        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1000);
+        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1200);
         assert!(tl.lines[0].confidence > 0.8);
         assert_eq!(tl.level(), Level::Syllable);
     }
@@ -752,7 +759,7 @@ mod tests {
         )
         .unwrap();
         assert!(tl.lines[0].words.is_empty());
-        assert_eq!(tl.lines[0].start_ms, 800);
+        assert_eq!(tl.lines[0].start_ms, 1000); // the shift and the offset cancel out
     }
 
     #[test]

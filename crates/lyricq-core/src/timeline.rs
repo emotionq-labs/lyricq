@@ -121,12 +121,21 @@ impl Timeline {
         self.engine.level = level.min(self.engine.level);
     }
 
-    /// Shift every timestamp by `offset_ms` (negative moves earlier), clamped at 0.
+    /// Shift every timestamp by `offset_ms` (negative moves earlier), clamped to the audio.
     pub fn apply_offset(&mut self, offset_ms: i64) {
         if offset_ms == 0 {
             return;
         }
-        let shift = |t: &mut u64| *t = (*t as i64 + offset_ms).max(0) as u64;
+        let duration = self.audio.duration_ms;
+        // Never clamp to an unknown (0) duration or pull back a time already past the end.
+        let shift = |t: &mut u64| {
+            let moved = (*t as i64 + offset_ms).max(0) as u64;
+            *t = if duration > 0 {
+                moved.min(duration.max(*t))
+            } else {
+                moved
+            };
+        };
         for line in &mut self.lines {
             shift(&mut line.start_ms);
             shift(&mut line.end_ms);

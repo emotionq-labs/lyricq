@@ -82,6 +82,8 @@ def evaluate(timeline_path, reference_path, offset_ms=0):
 
 def summary(errs):
     a = [abs(e) for e in errs]
+    # References differ in how far they start a line before the voice; c02 ignores that habit.
+    mid = statistics.median(errs)
     within = lambda t: sum(1 for x in a if x <= t) / len(a) * 100
     return {
         "lines": len(a),
@@ -91,6 +93,7 @@ def summary(errs):
         "w03": within(300),
         "w05": within(500),
         "w10": within(1000),
+        "c02": sum(1 for e in errs if abs(e - mid) <= 200) / len(errs) * 100,
     }
 
 
@@ -114,6 +117,7 @@ def main():
     s = summary(errs)
     print(f"lines {s['lines']}  MAE {s['mae']:.3f}s  median {s['median']:.3f}s  mean signed {s['signed']:+.3f}s")
     print(f"within 0.3s {s['w03']:.1f}%  0.5s {s['w05']:.1f}%  1.0s {s['w10']:.1f}%")
+    print(f"within 0.2s of the song's median error {s['c02']:.1f}%")
 
 
 if __name__ == "__main__":
