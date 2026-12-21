@@ -48,10 +48,13 @@ Drop a song (its lyrics file with the same name is picked up automatically) or a
 | ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
 | ↑ / ↓ | Select the previous / next line |
 | Drag a line edge in the waveform | Move that line's start or end |
+| W | Word mode on / off: Enter, `]`, ← / → and dragging act on the selected word instead of the line |
+| `,` / `.` | Word mode: previous / next word |
 | ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y) | Undo / redo |
 | ⌘S (Ctrl+S) | Save the timeline JSON |
 
-Lines below confidence 0.6 are red until you edit them. Words and syllables follow their line when it moves. Lines stay
+Lines below confidence 0.6 are red until you edit them. Words and syllables follow their line when it moves, so
+fix lines first, then words. A line's start and end follow its first and last word. Lines stay
 in order: a line moved past its neighbour pushes it along. *Export* writes any of the formats (CSV frame columns
 included) to `lyrics/` next to the audio, and never overwrites a file unless you tick *Overwrite existing files*.
 

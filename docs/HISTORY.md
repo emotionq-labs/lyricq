@@ -135,6 +135,12 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   aligner's own 1.0 lines look hand-checked.
 - **Words and syllables are remapped linearly** into the new line span when a line moves, so word-level exports stay
   consistent without re-aligning.
+- **Word mode reuses the line keys** (2026-12-21) instead of adding a second set: one toggle decides whether they act on
+  the line or the selected word. A word in the way is pushed, a previous word that touched the moved start keeps
+  touching it, and the line's span follows its first and last word (its tail is kept). Dragging never pushes. Checked
+  with 4,000 random edits on a real syllable timeline: order, containment and line spans always held.
+- **Tapping a line cuts only the tail of the previous one** when its last word already ended; it used to re-scale all of
+  that line's words, which would undo word edits. Undo also restores the ✓ marks.
 - **Lines stay in order.** A line moved past a neighbour pushes the neighbours (keeping their length, without marking
   them as edited); a start typed past the end moves the whole line.
 - **Export never overwrites by default** and checks every target before writing any.

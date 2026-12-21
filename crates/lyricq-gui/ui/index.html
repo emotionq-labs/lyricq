@@ -61,6 +61,7 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="follow" checked /> Follow</label>
+        <label class="check" title="W"><input type="checkbox" id="word-mode" /> Words</label>
         <span class="spacer"></span>
         <button id="undo" title="⌘Z / Ctrl+Z">Undo</button>
         <button id="redo" title="⇧⌘Z / Ctrl+Y">Redo</button>
@@ -70,10 +71,12 @@
       <canvas id="overview" height="44"></canvas>
       <canvas id="wave" height="150"></canvas>
       <div id="karaoke" class="karaoke"><div id="k-now"></div><div id="k-next" class="muted"></div></div>
+      <div id="words" class="words" hidden></div>
       <p class="muted small keys">
         <b>Space</b> play/pause · <b>Enter</b> tap: selected line starts now, select next · <b>]</b> selected line ends now ·
         <b>←/→</b> start −/+50 ms (<b>Shift</b> 10 ms) · <b>Alt+←/→</b> move line · <b>↑/↓</b> select ·
-        drag line edges in the waveform · lines below confidence 0.6 are red until you edit them (✓)
+        drag line edges in the waveform · lines below confidence 0.6 are red until you edit them (✓)<br />
+        <b>W</b> word mode: the same keys and dragging edit the selected word · <b>,</b> / <b>.</b> previous/next word
       </p>
       <div class="table-wrap lines"><table id="lines"></table></div>
     </section>

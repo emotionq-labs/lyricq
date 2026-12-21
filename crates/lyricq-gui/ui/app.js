@@ -14,6 +14,8 @@ const state = {
   tl: null, jsonPath: null, peaks: null,
   sel: 0, undo: [], redo: [], dirty: false, busy: false,
   edited: new Set(), // lines timed by hand in this session (confidence stays the aligner's)
+  wordMode: false, word: 0, // word editing: index of the selected word in the selected line
+  editedWords: new Set(), // "line:word" timed by hand in this session
   view0: 0, // ms at the left edge of the zoomed waveform
   drag: null,
 };
@@ -179,7 +181,9 @@ function setTimeline(tl) {
   state.redo = [];
   state.sel = 0;
   state.view0 = 0;
+  state.word = 0;
   state.edited = new Set();
+  state.editedWords = new Set();
   setDirty(false);
   $("editor").hidden = false;
   $("export-box").hidden = false;
@@ -195,19 +199,38 @@ function setDirty(d) {
   $("redo").disabled = !state.redo.length;
 }
 
+// Undo state: the lines plus the hand-edited marks, so an undone edit is up for review again.
+const packState = () => JSON.stringify([state.tl.lines, [...state.edited], [...state.editedWords]]);
+
 function snapshot() {
-  state.undo.push(JSON.stringify(state.tl.lines));
+  state.undo.push(packState());
   if (state.undo.length > 200) state.undo.shift();
   state.redo = [];
 }
 
 function restore(from, to) {
   if (!from.length) return;
-  to.push(JSON.stringify(state.tl.lines));
-  state.tl.lines = JSON.parse(from.pop());
+  to.push(packState());
+  const [lines, edited, editedWords] = JSON.parse(from.pop());
+  state.tl.lines = lines;
+  state.edited = new Set(edited);
+  state.editedWords = new Set(editedWords);
+  state.word = Math.max(0, Math.min(state.word, selWords().length - 1));
   setDirty(true);
   renderLines();
   draw();
+}
+
+// Move a word to [start, end], remapping its syllables linearly.
+function placeWord(w, start, end) {
+  const os = w.start_ms, oe = w.end_ms;
+  const map = (t) => (oe > os ? Math.round(start + ((t - os) * (end - start)) / (oe - os)) : start);
+  for (const s of w.syllables || []) {
+    s.start_ms = map(s.start_ms);
+    s.end_ms = map(s.end_ms);
+  }
+  w.start_ms = start;
+  w.end_ms = end;
 }
 
 // Move a line to [start, end], remapping its words and syllables linearly. `manual` marks the line
@@ -219,17 +242,52 @@ function setLine(i, start, end, manual = true) {
   end = Math.max(start + MIN_LINE_MS, Math.min(Math.round(end), dur));
   const os = l.start_ms, oe = l.end_ms;
   const map = (t) => (oe > os ? Math.round(start + ((t - os) * (end - start)) / (oe - os)) : start);
-  for (const w of l.words || []) {
-    w.start_ms = map(w.start_ms);
-    w.end_ms = map(w.end_ms);
-    for (const s of w.syllables || []) {
-      s.start_ms = map(s.start_ms);
-      s.end_ms = map(s.end_ms);
-    }
-  }
+  for (const w of l.words || []) placeWord(w, map(w.start_ms), map(w.end_ms));
   l.start_ms = start;
   l.end_ms = end;
   if (manual) state.edited.add(i);
+}
+
+// End line i at t. Only the part after its last word is cut when that is enough, so word times
+// (possibly fixed by hand) stay put.
+function trimLineEnd(i, t) {
+  const l = state.tl.lines[i];
+  const last = l.words && l.words[l.words.length - 1];
+  const end = Math.max(l.start_ms + MIN_LINE_MS, Math.round(t));
+  if (last && last.end_ms <= end) l.end_ms = end;
+  else setLine(i, l.start_ms, end, false);
+}
+
+const selWords = () => state.tl?.lines[state.sel]?.words || [];
+const wordEditing = () => state.wordMode && selWords().length > 0;
+
+// Move word k of line i to [start, end]. Neighbours in the line stay in order: a word in the way is
+// pushed (keeping its length), an overlapped end is cut, and a previous word that ended where this
+// one started keeps touching it. The line's start and end follow its first and last words.
+function setWord(i, k, start, end) {
+  const lines = state.tl.lines;
+  const l = lines[i], ws = l.words, w = ws[k], n = ws.length;
+  const dur = durationMs() || Infinity;
+  const prevLine = lines[i - 1], nextLine = lines[i + 1];
+  const tail = Math.max(0, l.end_ms - ws[n - 1].end_ms);
+  const glued = k > 0 && ws[k - 1].end_ms >= w.start_ms;
+  const linesApart = prevLine && prevLine.end_ms <= l.start_ms;
+  start = Math.max(k * MIN_LINE_MS, Math.min(Math.round(start), dur - (n - k) * MIN_LINE_MS));
+  end = Math.max(start + MIN_LINE_MS, Math.min(Math.round(end), dur));
+  placeWord(w, start, end);
+  const push = (j, to) => placeWord(ws[j], to, Math.min(dur, to + (ws[j].end_ms - ws[j].start_ms)));
+  for (let j = k + 1; j < n && ws[j].start_ms < ws[j - 1].start_ms + MIN_LINE_MS; j++) push(j, ws[j - 1].start_ms + MIN_LINE_MS);
+  for (let j = k - 1; j >= 0 && ws[j].start_ms > ws[j + 1].start_ms - MIN_LINE_MS; j--) push(j, ws[j + 1].start_ms - MIN_LINE_MS);
+  if (glued) placeWord(ws[k - 1], ws[k - 1].start_ms, w.start_ms);
+  for (let j = 0; j < n - 1; j++) {
+    if (ws[j].end_ms > ws[j + 1].start_ms) placeWord(ws[j], ws[j].start_ms, ws[j + 1].start_ms);
+  }
+  const lastEnd = ws[n - 1].end_ms;
+  l.start_ms = ws[0].start_ms;
+  l.end_ms = Math.max(lastEnd, Math.min(lastEnd + tail, dur, nextLine ? nextLine.start_ms : Infinity));
+  if (linesApart && prevLine.end_ms > l.start_ms) trimLineEnd(i - 1, l.start_ms);
+  state.edited.add(i);
+  state.editedWords.add(`${i}:${k}`);
 }
 
 const needsReview = (i) => state.tl.lines[i].confidence < REVIEW_BELOW && !state.edited.has(i);
@@ -260,8 +318,47 @@ function edit(fn) {
   draw();
 }
 
+// Selected word starts at the playhead, then the next word (of the next line, if needed) is selected.
+function tapWord() {
+  const i = state.sel, k = state.word, w = selWords()[k], t = nowMs();
+  const end = w.end_ms > t + MIN_LINE_MS ? w.end_ms : t + (w.end_ms - w.start_ms);
+  edit(() => setWord(i, k, t, end));
+  stepWord(1, false);
+}
+
+// Select the word `d` places away, moving on to the neighbouring line at either end.
+function stepWord(d, seek) {
+  const k = state.word + d;
+  if (k >= 0 && k < selWords().length) selectWord(state.sel, k, seek);
+  else {
+    const to = state.sel + d;
+    if (to < 0 || to >= state.tl.lines.length) return;
+    selectWord(to, d < 0 ? (state.tl.lines[to].words || []).length - 1 : 0, seek);
+  }
+}
+
+function selectWord(i, k, seek) {
+  select(i, false);
+  state.word = Math.max(0, k);
+  renderWords();
+  const w = selWords()[state.word];
+  if (seek && w) {
+    player.currentTime = w.start_ms / 1000;
+    ensureVisible(w.start_ms);
+  }
+  draw();
+}
+
+function setWordMode(on) {
+  state.wordMode = on;
+  $("word-mode").checked = on;
+  renderWords();
+  draw();
+}
+
 // Selected line starts at the playhead; the previous line ends there if it overlapped.
 function tap() {
+  if (wordEditing()) return tapWord();
   const lines = state.tl.lines;
   const i = state.sel;
   if (i >= lines.length) return;
@@ -276,7 +373,7 @@ function tap() {
     setLine(i, t, end);
     keepOrder(i);
     const prev = lines[i - 1];
-    if (prev && prev.end_ms > t) setLine(i - 1, prev.start_ms, Math.max(prev.start_ms + MIN_LINE_MS, t), false);
+    if (prev && prev.end_ms > t) trimLineEnd(i - 1, t);
   });
   select(Math.min(i + 1, lines.length - 1), false);
 }
@@ -285,6 +382,11 @@ function endHere() {
   const l = state.tl.lines[state.sel];
   if (!l) return;
   const t = nowMs();
+  if (wordEditing()) {
+    const w = selWords()[state.word];
+    if (t > w.start_ms) edit(() => setWord(state.sel, state.word, w.start_ms, t));
+    return;
+  }
   if (t <= l.start_ms) return;
   edit(() => setLine(state.sel, l.start_ms, t));
 }
@@ -292,12 +394,19 @@ function endHere() {
 function nudge(deltaMs, whole) {
   const l = state.tl.lines[state.sel];
   if (!l) return;
+  if (wordEditing()) {
+    const w = selWords()[state.word];
+    edit(() => setWord(state.sel, state.word, w.start_ms + deltaMs, whole ? w.end_ms + deltaMs : w.end_ms));
+    return;
+  }
   edit(() => setLine(state.sel, l.start_ms + deltaMs, whole ? l.end_ms + deltaMs : l.end_ms));
 }
 
 function select(i, seek) {
   const n = state.tl.lines.length;
-  state.sel = Math.max(0, Math.min(i, n - 1));
+  const sel = Math.max(0, Math.min(i, n - 1));
+  if (sel !== state.sel) state.word = 0;
+  state.sel = sel;
   const rows = $("lines").tBodies[0]?.rows || [];
   for (const r of rows) r.classList.toggle("sel", Number(r.dataset.i) === state.sel);
   rows[state.sel]?.scrollIntoView({ block: "nearest" });
@@ -305,6 +414,7 @@ function select(i, seek) {
     player.currentTime = state.tl.lines[state.sel].start_ms / 1000;
     ensureVisible(state.tl.lines[state.sel].start_ms);
   }
+  renderWords();
   draw();
 }
 
@@ -328,6 +438,7 @@ function renderLines() {
         inp.classList.add("invalid");
         return;
       }
+      if (state.sel !== i) state.word = 0;
       state.sel = i;
       edit(() => setLine(i, start, end));
     });
@@ -357,7 +468,34 @@ function renderLines() {
     h("thead", {}, h("tr", {}, ...["#", "Start", "End", "Conf.", `Lyrics (${lines.length} lines, ${review} to review)`].map((t) => h("th", {}, t)))),
     h("tbody", {}, ...rows),
   );
+  renderWords();
   updateNow();
+}
+
+// Words of the selected line, one button each (word mode only).
+function renderWords() {
+  $("words").hidden = !state.wordMode || !state.tl;
+  if ($("words").hidden) return;
+  const ws = selWords();
+  if (!ws.length) {
+    $("words").replaceChildren(h("span", { class: "muted small" }, "This line has no word times. Align the song again to get them; keys edit the line."));
+    return;
+  }
+  const chips = ws.map((w, k) => {
+    const byHand = state.editedWords.has(`${state.sel}:${k}`);
+    const b = h("button", {
+      class: "chip", tabindex: "-1", "aria-pressed": String(k === state.word),
+      title: `${fmtMs(w.start_ms)} – ${fmtMs(w.end_ms)} · ${byHand ? "edited by hand" : `confidence ${w.confidence.toFixed(2)}`}`,
+      // Keep the focus off the button, or Space would press it instead of playing.
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => selectWord(state.sel, k, true),
+    }, w.text);
+    if (byHand) b.classList.add("manual");
+    else if (w.confidence < REVIEW_BELOW) b.classList.add("low");
+    return b;
+  });
+  const w = ws[state.word];
+  $("words").replaceChildren(...chips, h("span", { class: "muted small" }, w ? `${fmtMs(w.start_ms)} – ${fmtMs(w.end_ms)}` : ""));
 }
 
 function currentLine(t) {
@@ -484,10 +622,22 @@ function drawWave() {
       ctx.fillStyle = low ? bad : accent;
       ctx.fillRect(x0, 0, x1 - x0, hh);
       ctx.globalAlpha = 0.5;
-      for (const wd of l.words || []) {
-        const xw = X(wd.start_ms);
-        ctx.fillRect(xw, hh - 10 * dpr, 1, 10 * dpr);
-      }
+      const editing = i === state.sel && wordEditing();
+      (l.words || []).forEach((wd, k) => {
+        const xw = X(wd.start_ms), xe = X(wd.end_ms);
+        if (!editing) {
+          ctx.fillRect(xw, hh - 10 * dpr, 1, 10 * dpr);
+          return;
+        }
+        if (k === state.word) {
+          ctx.globalAlpha = 0.35;
+          ctx.fillRect(xw, 0, xe - xw, hh);
+        }
+        ctx.globalAlpha = 0.9;
+        ctx.fillRect(xw - dpr / 2, 0, dpr, hh);
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(xe - dpr / 2, hh / 2, dpr, hh / 2);
+      });
       ctx.globalAlpha = 1;
       ctx.fillStyle = low ? bad : accent;
       ctx.fillRect(x0 - dpr, 0, 2 * dpr, hh);
@@ -505,6 +655,19 @@ function drawWave() {
     });
   }
   drawPeaks(ctx, w, hh, t0, t1);
+  if (wordEditing()) {
+    ctx.fillStyle = fg;
+    ctx.font = `${12 * dpr}px system-ui, sans-serif`;
+    for (const wd of selWords()) {
+      const xw = X(wd.start_ms), xe = X(wd.end_ms);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(xw, 0, Math.max(0, xe - xw), hh);
+      ctx.clip();
+      ctx.fillText(wd.text, xw + 4 * dpr, hh - 22 * dpr);
+      ctx.restore();
+    }
+  }
   // time ticks every second
   ctx.fillStyle = css("--muted");
   ctx.font = `${10 * dpr}px system-ui, sans-serif`;
@@ -557,15 +720,31 @@ function edgeAt(e) {
   const pxPerMs = r.width / spanMs();
   const t = waveTime(e);
   let best = null;
-  state.tl.lines.forEach((l, i) => {
+  // In word mode only the selected line's words can be dragged.
+  const editing = wordEditing();
+  const spans = editing ? selWords() : state.tl.lines;
+  spans.forEach((l, j) => {
     for (const edge of ["start_ms", "end_ms"]) {
       const d = Math.abs(l[edge] - t) * pxPerMs;
       // Prefer starts: they are what users fix most.
       const score = d - (edge === "start_ms" ? 0.5 : 0);
-      if (d <= EDGE_PX && (!best || score < best.score)) best = { i, edge, score };
+      if (d <= EDGE_PX && (!best || score < best.score)) best = { i: editing ? state.sel : j, k: editing ? j : null, edge, score };
     }
   });
   return best;
+}
+
+// Dragging never pushes other words or lines: the edge stops at its neighbours.
+function dragWord({ i, k, edge }, t) {
+  const ws = state.tl.lines[i].words, w = ws[k];
+  if (edge === "start_ms") {
+    const before = k > 0 ? ws[k - 1] : state.tl.lines[i - 1];
+    const min = before ? before.start_ms + MIN_LINE_MS : 0;
+    setWord(i, k, Math.max(min, Math.min(t, w.end_ms - MIN_LINE_MS)), w.end_ms);
+  } else {
+    const max = k < ws.length - 1 ? ws[k + 1].start_ms : durationMs() || Infinity;
+    setWord(i, k, w.start_ms, Math.min(max, Math.max(t, w.start_ms + MIN_LINE_MS)));
+  }
 }
 
 function setupWave() {
@@ -574,6 +753,12 @@ function setupWave() {
     if (state.drag) {
       const l = state.tl.lines[state.drag.i];
       const t = waveTime(e);
+      if (state.drag.k !== null) {
+        dragWord(state.drag, t);
+        renderWords();
+        draw();
+        return;
+      }
       if (state.drag.edge === "start_ms") setLine(state.drag.i, Math.min(t, l.end_ms - MIN_LINE_MS), l.end_ms);
       else setLine(state.drag.i, l.start_ms, Math.max(t, l.start_ms + MIN_LINE_MS));
       draw();
@@ -587,14 +772,18 @@ function setupWave() {
     if (edge) {
       snapshot();
       state.drag = edge;
-      select(edge.i, false);
+      if (edge.k === null) select(edge.i, false);
+      else selectWord(edge.i, edge.k, false);
       c.setPointerCapture(e.pointerId);
       return;
     }
     const t = waveTime(e);
     player.currentTime = Math.max(0, t / 1000);
     const i = state.tl.lines.findIndex((l) => l.start_ms <= t && t < l.end_ms);
-    if (i >= 0) select(i, false);
+    if (i >= 0) {
+      const k = (state.tl.lines[i].words || []).findIndex((w) => w.start_ms <= t && t < w.end_ms);
+      selectWord(i, k >= 0 ? k : i === state.sel ? state.word : 0, false);
+    }
     draw();
     updateNow();
   });
@@ -697,10 +886,18 @@ function onKey(e) {
   }
   if (mod) return;
   const step = e.shiftKey ? 10 : 50;
+  // By position, so it also works with a Korean or Japanese input method on.
+  if (e.code === "KeyW") {
+    e.preventDefault();
+    setWordMode(!state.wordMode);
+    return;
+  }
   switch (e.key) {
     case " ": e.preventDefault(); togglePlay(); break;
     case "Enter": e.preventDefault(); tap(); break;
     case "]": e.preventDefault(); endHere(); break;
+    case ",": if (wordEditing()) { e.preventDefault(); stepWord(-1, player.paused); } break;
+    case ".": if (wordEditing()) { e.preventDefault(); stepWord(1, player.paused); } break;
     case "ArrowLeft": e.preventDefault(); nudge(-step, e.altKey); break;
     case "ArrowRight": e.preventDefault(); nudge(step, e.altKey); break;
     case "ArrowUp": e.preventDefault(); select(state.sel - 1, player.paused); break;
@@ -747,6 +944,7 @@ async function init() {
   $("play").addEventListener("click", togglePlay);
   $("speed").addEventListener("change", () => { player.playbackRate = Number($("speed").value); });
   $("zoom").addEventListener("change", () => { ensureVisible(nowMs()); draw(); });
+  $("word-mode").addEventListener("change", (e) => { setWordMode(e.target.checked); e.target.blur(); });
   $("undo").addEventListener("click", () => restore(state.undo, state.redo));
   $("redo").addEventListener("click", () => restore(state.redo, state.undo));
   $("save").addEventListener("click", () => saveJson(false).catch((e) => showError(String(e))));
