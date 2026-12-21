@@ -6,9 +6,9 @@
 use crate::ops::Result;
 use lyricq_core::models::sha256_file;
 use serde::{Deserialize, Serialize};
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 pub const EXE: &str = if cfg!(windows) {
@@ -225,6 +225,21 @@ fn terminal_path() -> Vec<PathBuf> {
     std::env::split_paths(&asked.unwrap_or(own)).collect()
 }
 
+/// Start `cmd`, waiting a moment if its file is still busy. Linux refuses to run a file that is open
+/// for writing, and a process started by another thread while we copied the CLI holds on to our
+/// handle for an instant.
+fn spawn(cmd: &mut Command) -> Option<Child> {
+    for _ in 0..100 {
+        match cmd.spawn() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            started => return started.ok(),
+        }
+    }
+    None
+}
+
 /// Stdout of `cmd` if it succeeds in time; a shell startup file can hang.
 fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
     cmd.stdin(Stdio::null())
@@ -236,7 +251,7 @@ fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = spawn(&mut cmd)?;
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -379,6 +394,21 @@ mod tests {
         assert_eq!(find(&[brew.clone(), ours.clone()]), (other.clone(), true));
         assert_eq!(find(&[ours, brew.clone()]), (other.clone(), false));
         assert_eq!(find(&[brew]), (other, true));
+    }
+
+    #[test]
+    fn waits_for_a_file_that_is_still_open_for_writing() {
+        let p = setup("busy");
+        let open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&p.bundled)
+            .unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(open);
+        });
+        assert_eq!(version_of(&p.bundled).as_deref(), Some("0.1.0"));
+        closer.join().unwrap();
     }
 
     #[test]
