@@ -29,7 +29,13 @@ LyricQ는 **Git flow**와 **Semantic Versioning**을 따릅니다.
 1. 시작: `git checkout -b release/X.Y.Z develop` 후 push.
 2. 릴리스 브랜치에서: 워크스페이스 `Cargo.toml`의 `version` 올리기, `CHANGELOG.md`/`CHANGELOG.ko.md` 갱신, 릴리스를 막는 버그만 수정.
 3. 종료: `release/X.Y.Z`를 `main`에 병합(merge commit) → `main`에 `vX.Y.Z` 태그 → `main`을 `develop`에 다시 병합 → 릴리스 브랜치 삭제.
-4. 태그에서 GitHub Release를 만듭니다.
+4. 태그를 push하면 `.github/workflows/release.yml`이 CLI 압축 파일과 앱 설치 파일을 빌드하고, 업데이트 패키지에 서명한 뒤, 두
+   언어의 changelog 항목으로 GitHub Release를 게시합니다. 태그는 `version`과 같아야 합니다.
+5. `latest.json`이 첨부되었는지 확인합니다. 설치된 앱은 이 파일로 새 버전을 찾습니다.
+
+업데이트 패키지는 `tauri.conf.json`의 `plugins.updater.pubkey`와 짝인 키로 서명합니다(저장소 secret `TAURI_SIGNING_PRIVATE_KEY`,
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). 설치된 앱은 이 키만 받아들이므로 절대 바꾸지 말고, GitHub는 secret을 다시 보여 주지
+않으므로 GitHub 밖에 백업해 두세요. 패키징을 바꾸는 pull request에서는 게시하지 않고 같은 빌드만 실행합니다.
 
 ## 핫픽스
 

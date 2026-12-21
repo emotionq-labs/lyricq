@@ -25,7 +25,8 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: Apple GPU 지
 
 `--gpu`를 주지 않으면 항상 CPU로 실행합니다(`--gpu`는 GPU 지원을 넣어 빌드한 경우에만 동작).
 
-미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다.
+미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다. macOS 11 이상(Apple silicon, Intel)과, AVX2를 지원하는
+프로세서(2013년 이후 대부분)의 64비트 Windows·Linux에서 동작합니다. 더 오래된 프로세서에서는 소스에서 빌드하세요.
 
 ## 데스크톱 편집기 (GUI)
 

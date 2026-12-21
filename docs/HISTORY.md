@@ -154,11 +154,18 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   installed only on request, since a restart would lose unsaved edits (asked again after the download).
   - `requireSignedVersion` is on: `latest.json` itself is not signed, so without it an old, validly signed package could be
     offered as a new version.
-  - Off without a public key and outside an installed app: under `cargo run` the updater would replace `target/release`.
+  - Off outside an installed app (and without a public key): under `cargo run` the updater would replace `target/release`.
   - `tauri build` reads `TAURI_SIGNING_PRIVATE_KEY` (key or file path), not the `_PATH` variable that `signer sign` takes.
   - Run on macOS with two real builds and a local server: 0.1.0 became 0.1.1 and restarted; an altered package and an
     old one announced as new were refused and left the app intact.
   - **Losing the private key ends updates** for every installed copy: they accept only that key.
+- **Release workflow** (2026-12-22, `release.yml`, based on MasterQ's): one job per OS builds the CLI archives and, with
+  `scripts/bundle_gui.py`, the installers. Unlike MasterQ's, a failed installer stops the release.
+  - whisper.cpp tunes itself for the build machine's CPU by default, so a release could crash elsewhere; cross-compiled for
+    Intel Macs it drops all vector code instead. The workflow fixes the baseline through `GGML_*` variables: AVX2, Apple M1.
+  - Windows links the C/C++ runtimes statically: whisper.cpp would need the Visual C++ redistributable. `package.sh` checks.
+  - A universal app needs a universal CLI inside (`lipo`), named after all three targets for Tauri.
+  - The signing key is the owner's `~/.tauri/lyricq.key`, its password is in the macOS Keychain (`lyricq-updater-key`).
 - **Repository and branch rules** (2026-12-22): public at `emotionq-labs/lyricq`, with MasterQ's settings copied through the
   GitHub API: default branch `develop`, merge commits only, `main` and `develop` need a PR with the three CI checks and
   `branch-policy`, administrators included. `main` starts at the first commit, like MasterQ's. The organization is on
