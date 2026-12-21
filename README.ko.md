@@ -10,13 +10,28 @@
 - **다국어**: 한국어, 영어, 일본어, 중국어 등 Whisper가 아는 언어와, 여러 언어가 섞인 곡을 지원합니다.
 - **CLI와 데스크톱 편집기**: 일괄 처리와 스크립트에는 CLI, 정렬한 뒤 들으면서 줄을 고칠 때는 GUI 편집기. 둘 다 `lyricq-core`를 공유합니다.
 
-> 상태: `0.1.0`(미출시). 줄은 목소리가 나는 순간에 시작합니다. 직접 들으며 맞춘 한 곡과 비교하면 `accurate`에서 줄 시작의
+> 상태: `0.1.0`(첫 릴리스). 줄은 목소리가 나는 순간에 시작합니다. 직접 들으며 맞춘 한 곡과 비교하면 `accurate`에서 줄 시작의
 > 88.7%가 0.3초 안, 96.2%가 1초 안입니다(다른 수치는 [docs/HISTORY.ko.md](docs/HISTORY.ko.md)). 자막을 조금 먼저 띄우려면
-> `--offset -200`을 쓰세요. GUI 편집기는 첫 버전이며 소스에서 빌드합니다.
+> `--offset -200`을 쓰세요. GUI 편집기는 첫 버전입니다.
 
 ## 설치
 
-소스에서 빌드합니다(whisper.cpp 빌드를 위해 Rust stable, CMake, C/C++ 툴체인이 필요합니다).
+[최신 릴리스](https://github.com/emotionq-labs/lyricq/releases/latest)에서 내려받습니다. 앱에는 `lyricq` 명령이 들어 있어 앱에서 바로
+설치할 수 있습니다.
+
+| | 앱 | 명령만 |
+|---|---|---|
+| macOS 11 이상 (Apple silicon, Intel) | `…-universal-apple-darwin.dmg` | `…-apple-darwin.tar.gz` |
+| Windows (64비트) | `…-setup.exe` 또는 `.msi` | `…-windows-msvc.zip` |
+| Linux (64비트) | `.AppImage` 또는 `.deb` | `…-linux-gnu.tar.gz` |
+
+- 아직 Apple·Microsoft 인증서로 서명하지 않았습니다. macOS: 앱을 한 번 연 뒤 *시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기*로
+  허용합니다. Windows: *추가 정보 → 실행*.
+- Windows와 Linux에서는 AVX2를 지원하는 프로세서(2013년 이후 대부분)가 필요합니다. 더 오래된 프로세서에서는 소스에서 빌드하세요.
+
+### 소스에서 빌드
+
+Rust stable, CMake, C/C++ 툴체인이 필요합니다(whisper.cpp 빌드용).
 
 ```bash
 cargo install --path crates/lyricq-cli                    # CPU만
@@ -24,9 +39,6 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: Apple GPU 지
 ```
 
 `--gpu`를 주지 않으면 항상 CPU로 실행합니다(`--gpu`는 GPU 지원을 넣어 빌드한 경우에만 동작).
-
-미리 빌드한 바이너리와 설치 파일은 첫 릴리스와 함께 배포합니다. macOS 11 이상(Apple silicon, Intel)과, AVX2를 지원하는
-프로세서(2013년 이후 대부분)의 64비트 Windows·Linux에서 동작합니다. 더 오래된 프로세서에서는 소스에서 빌드하세요.
 
 ## 데스크톱 편집기 (GUI)
 

@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) · **한국어**
 
-**2026-12-19** 기준 상태입니다(미출시 `0.1.0`: M0 + M1 CLI MVP + 보컬 분리). 이미 있는 것과 그 이유는 먼저
+**2026-12-22** 기준 상태입니다(`0.1.0`: CLI와 GUI 편집기). 이미 있는 것과 그 이유는 먼저
 [HISTORY.ko.md](HISTORY.ko.md)를 읽으세요. 각 묶음 안에서 위에 있을수록 우선이고, 어느 항목도 특정 버전을 약속하지 않습니다.
 항목을 끝내면 같은 pull request에서 `HISTORY.ko.md`로 옮기고 여기서는 지웁니다.
 
@@ -45,8 +45,7 @@
 ## 3. 릴리스와 배포 (M4)
 
 ### R5. 릴리스
-- `v0.1.0` 게시(절차는 `CONTRIBUTING.ko.md`, 워크플로와 앱 업데이트는 준비됨, `HISTORY.ko.md` 참고). 그 뒤 내려받은 앱과 CLI를 실제
-  Windows·Linux 컴퓨터와 Intel Mac에서 실행해 보기(GPU 옵션 포함).
+- 내려받은 `0.1.0` 앱과 CLI를 실제 Windows·Linux 컴퓨터와 Intel Mac에서 실행해 보기(GPU 옵션 포함).
 - 두 번째 릴리스 뒤: 첫 버전을 설치한 앱을 OS마다 업데이트해 보기. macOS에서만, 로컬로 시험함.
 - Homebrew tap(formula + cask), crates.io(`lyricq-core`, `lyricq-cli`), 이후 winget/Scoop.
 
