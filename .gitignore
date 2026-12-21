@@ -4,3 +4,4 @@ lyrics/
 __pycache__/
 crates/lyricq-gui/gen/
 crates/lyricq-gui/binaries/
+dist/

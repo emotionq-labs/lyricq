@@ -139,6 +139,13 @@ R 허수)으로 사용. 출력 스펙트로그램은 3 073 bin까지 0으로 채
   - macOS에서 실제 빌드 두 개와 로컬 서버로 실행: 0.1.0이 0.1.1로 바뀌고 재시작됨. 변조한 패키지와 새 버전으로 속인 옛 패키지는
     거부되고 앱은 그대로였음.
   - **비밀 키를 잃어버리면** 설치된 모든 앱의 업데이트가 끝남: 그 키만 받아들이기 때문.
+- **릴리스 워크플로**(2026-12-22, `release.yml`, MasterQ 기반): OS마다 job 하나가 CLI 압축 파일을, `scripts/bundle_gui.py`로 설치
+  파일을 빌드. MasterQ와 달리 설치 파일이 하나라도 실패하면 릴리스를 멈춤.
+  - whisper.cpp는 기본적으로 빌드한 컴퓨터의 CPU에 맞춰지므로 다른 컴퓨터에서 죽을 수 있고, Intel Mac용으로 교차 빌드하면 반대로
+    벡터 코드를 모두 뺌. 워크플로가 `GGML_*` 변수로 기준을 고정함: AVX2, Apple M1.
+  - Windows는 C/C++ 런타임을 정적으로 링크: 그러지 않으면 whisper.cpp 때문에 Visual C++ 재배포 패키지가 필요. `package.sh`가 검사함.
+  - 유니버설 앱에는 유니버설 CLI가 필요하며(`lipo`), Tauri를 위해 세 타깃 이름으로 모두 둠.
+  - 서명 키는 소유자의 `~/.tauri/lyricq.key`, 비밀번호는 macOS Keychain(`lyricq-updater-key`)에 있음.
 - **저장소와 브랜치 규칙**(2026-12-22): `emotionq-labs/lyricq`에 공개하고 MasterQ의 설정을 GitHub API로 그대로 복사. 기본 브랜치는
   `develop`, merge commit만 허용, `main`과 `develop`은 관리자를 포함해 PR과 CI 3종, `branch-policy` 통과가 필요. `main`은 MasterQ처럼
   첫 커밋에서 시작. 조직이 무료 요금제라 공개 저장소에서만 브랜치 보호를 쓸 수 있음.

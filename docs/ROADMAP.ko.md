@@ -45,12 +45,9 @@
 ## 3. 릴리스와 배포 (M4)
 
 ### R5. 릴리스
-- MasterQ 기반 릴리스 워크플로: CLI 바이너리(macOS arm64/x64는 Metal 포함, Windows, Linux)와 Tauri 설치 파일, 두
-  changelog로 릴리스 노트 구성. 우선 로컬(ad-hoc) 서명.
-- 앱 업데이트 켜기(구현됨. `tauri.conf.json`의 `plugins.updater.pubkey`가 비어 있는 동안 꺼짐): 키 쌍을 만들고
-  (`cargo tauri signer generate`) 공개 키만 커밋, 비밀 키는 백업해 두고 워크플로에는 `TAURI_SIGNING_PRIVATE_KEY`와 비밀번호를
-  secret으로 전달. `scripts/bundle_gui.py`로 빌드해 패키지와 `latest.json`(`scripts/update_manifest.py`)을 업로드. 그 뒤
-  Windows·Linux에서 업데이트 시험(macOS만 실행해 봄).
+- `v0.1.0` 게시(절차는 `CONTRIBUTING.ko.md`, 워크플로와 앱 업데이트는 준비됨, `HISTORY.ko.md` 참고). 그 뒤 내려받은 앱과 CLI를 실제
+  Windows·Linux 컴퓨터와 Intel Mac에서 실행해 보기(GPU 옵션 포함).
+- 두 번째 릴리스 뒤: 첫 버전을 설치한 앱을 OS마다 업데이트해 보기. macOS에서만, 로컬로 시험함.
 - Homebrew tap(formula + cask), crates.io(`lyricq-core`, `lyricq-cli`), 이후 winget/Scoop.
 
 ### R6. Developer ID 서명·공증, Windows 코드 서명

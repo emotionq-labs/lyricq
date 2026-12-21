@@ -29,7 +29,8 @@ cargo install --path crates/lyricq-cli --features metal   # macOS: adds Apple GP
 
 LyricQ always runs on the CPU unless you pass `--gpu` (which needs a build with GPU support).
 
-Prebuilt binaries and installers will be published with the first release.
+Prebuilt binaries and installers will be published with the first release: macOS 11 or later (Apple silicon and Intel), and
+64-bit Windows and Linux on a processor with AVX2 (most since 2013). On older processors, build from source.
 
 ## Desktop editor (GUI)
 
