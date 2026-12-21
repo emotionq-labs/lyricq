@@ -42,7 +42,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - First version exists (see `HISTORY.md`): load → align with progress → waveform editor (karaoke line, edge drag,
   tap-sync, nudge, word mode, low-confidence marks, undo, save JSON) → export with CSV frame columns.
 - Still to do: drive the real window on the owner's songs and fix what feels slow;
-  install the CLI from the GUI (like MasterQ R13); a release bundle once R5 exists.
+  try the CLI install on Windows and Linux (only macOS was run); a release bundle once R5 exists.
 - **Done when:** one song is finished in under 5 minutes with auto-align + correction (owner's test).
 
 ## 3. Release and distribution (M4)

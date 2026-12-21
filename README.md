@@ -58,6 +58,15 @@ fix lines first, then words. A line's start and end follow its first and last wo
 in order: a line moved past its neighbour pushes it along. *Export* writes any of the formats (CSV frame columns
 included) to `lyrics/` next to the audio, and never overwrites a file unless you tick *Overwrite existing files*.
 
+### Command line tool from the app
+
+The *Command line tool* section at the bottom of the app installs the `lyricq` command it ships, without administrator
+rights: to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\LyricQ\bin` on Windows. If that folder is not on
+your `PATH`, the app shows what to add; it never edits your shell settings. After an app update the button becomes
+*Update*; *Remove* deletes the command again. A `lyricq` from elsewhere (Homebrew, cargo) is never removed, and only
+replaced if you confirm. Apps built with `scripts/bundle_gui.py` include the command; under `cargo run` it is there once
+`cargo build --release -p lyricq-cli` has run.
+
 ## Quick start
 
 ```bash

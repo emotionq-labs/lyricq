@@ -143,6 +143,13 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   that line's words, which would undo word edits. Undo also restores the ✓ marks.
 - **Lines stay in order.** A line moved past a neighbour pushes the neighbours (keeping their length, without marking
   them as edited); a start typed past the end moves the whole line.
+- **CLI install from the app** (2026-12-21, the design of MasterQ R13): the app carries the CLI (Tauri `externalBin`), so
+  it works offline and versions cannot drift. It is copied, not linked, since an AppImage's mount path changes. A
+  receipt with the copy's SHA-256 tells the app's own file from anyone else's; others are never removed. `PATH` is only
+  read (from the login shell, because an app started from the Dock does not inherit it) and never edited.
+  - `externalBin` is in `tauri.bundle.conf.json`: in the main config, a missing binary breaks every `cargo build`.
+  - Tested with a quarantined copy of the real `.app`: running the bundled CLI is blocked there, so the app uses its own
+    version number instead of asking the file, and copies bytes only (`fs::copy` can carry the quarantine mark along).
 - **Export never overwrites by default** and checks every target before writing any.
 - Tested with a mocked `window.__TAURI__` in Chromium (Playwright): tap, nudge, undo/redo, edge drag (100 px →
   expected ms exactly), table edits, export arguments, save, light/dark screenshots. The real window has only been

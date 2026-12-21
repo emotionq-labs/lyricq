@@ -103,6 +103,20 @@
       <ul id="written" class="written"></ul>
     </section>
 
+    <section id="cli-box">
+      <h2>Command line tool</h2>
+      <p id="cli-status" class="small">Checking…</p>
+      <div id="cli-path" hidden>
+        <p class="small">Its folder is not on your terminal's PATH yet. Run this once, then open a new terminal:</p>
+        <code id="cli-path-cmd" class="copy"></code>
+      </div>
+      <p id="cli-other" class="muted small" hidden></p>
+      <div class="row">
+        <button id="cli-install" hidden></button>
+        <button id="cli-remove" hidden>Remove</button>
+      </div>
+    </section>
+
     <p id="error" class="error" role="alert" hidden></p>
   </main>
 

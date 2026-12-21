@@ -1,5 +1,6 @@
 //! LyricQ desktop editor (Tauri). The frontend in `ui/` is plain HTML/JS; alignment and file
 //! output happen in `lyricq-core` through the commands below.
+pub mod cli_install;
 pub mod ops;
 
 use lyricq_core::Timeline;
@@ -7,7 +8,7 @@ use ops::{AlignRequest, Capabilities, ExportRequest, Peaks, Progress};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Models stay loaded between runs; one alignment at a time.
 #[derive(Default)]
@@ -113,6 +114,39 @@ fn export(req: ExportRequest) -> Result<Vec<PathBuf>, String> {
     ops::export(req)
 }
 
+/// What to do with the command line tool before reporting its status.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CliAction {
+    Status,
+    Install,
+    /// Install over a `lyricq` the app did not put there (the user confirmed).
+    Replace,
+    Remove,
+}
+
+#[tauri::command]
+async fn cli_tool(app: AppHandle, action: CliAction) -> Result<cli_install::Status, String> {
+    let dirs = app.path();
+    let err = |e: tauri::Error| e.to_string();
+    let paths = cli_install::Paths::new(
+        &dirs.home_dir().map_err(err)?,
+        &dirs.local_data_dir().map_err(err)?,
+        &dirs.app_data_dir().map_err(err)?,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || {
+        match action {
+            CliAction::Status => {}
+            CliAction::Install => cli_install::install(&paths, false)?,
+            CliAction::Replace => cli_install::install(&paths, true)?,
+            CliAction::Remove => cli_install::uninstall(&paths)?,
+        }
+        cli_install::status(&paths)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -126,7 +160,8 @@ pub fn run() {
             locate_audio,
             load_timeline,
             save_timeline,
-            export
+            export,
+            cli_tool
         ])
         .run(tauri::generate_context!())
         .expect("error while running LyricQ");

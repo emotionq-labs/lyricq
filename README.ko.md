@@ -54,6 +54,14 @@ cargo run --release -p lyricq-gui --features metal   # macOS GPU 사용. 다른 
 이웃 줄을 넘어가게 옮기면 그 줄을 밀어냅니다. *Export*는 원하는 포맷(CSV 프레임 열 포함)을 음원 옆 `lyrics/`에 쓰고,
 *Overwrite existing files*를 켜지 않으면 기존 파일을 덮어쓰지 않습니다.
 
+### 앱에서 명령줄 도구 설치
+
+앱 맨 아래 *Command line tool*에서 앱에 들어 있는 `lyricq` 명령을 관리자 권한 없이 설치합니다. 위치는 macOS·Linux가
+`~/.local/bin`, Windows가 `%LOCALAPPDATA%\Programs\LyricQ\bin`입니다. 그 폴더가 `PATH`에 없으면 추가할 내용을 보여 주며, 셸
+설정을 직접 고치지는 않습니다. 앱을 업데이트하면 버튼이 *Update*로 바뀌고, *Remove*로 다시 지울 수 있습니다. 다른 곳(Homebrew,
+cargo)에서 설치한 `lyricq`는 지우지 않으며, 확인을 받은 뒤에만 바꿉니다. `scripts/bundle_gui.py`로 만든 앱에는 명령이 들어 있고,
+`cargo run`으로 실행할 때는 `cargo build --release -p lyricq-cli`를 한 번 해 두면 됩니다.
+
 ## 빠른 시작
 
 ```bash

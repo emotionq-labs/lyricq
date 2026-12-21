@@ -861,6 +861,58 @@ async function doExport() {
   }
 }
 
+// ------------------------------------------------------------------ command line tool
+
+async function cliTool(action) {
+  $("cli-install").disabled = $("cli-remove").disabled = true;
+  try {
+    const s = await invoke("cli_tool", { action });
+    state.cli = s;
+    renderCli(s);
+  } catch (e) {
+    showError(`command line tool: ${e}`);
+  } finally {
+    $("cli-install").disabled = $("cli-remove").disabled = false;
+  }
+}
+
+function renderCli(s) {
+  const v = (x) => (x ? ` ${x}` : "");
+  const text = {
+    missing: s.bundled_version
+      ? `Use lyricq${v(s.bundled_version)} in a terminal, for batches and scripts. It will be installed as ${s.dest}.`
+      : "This build of the app does not include the command line tool.",
+    current: `lyricq${v(s.installed_version)} is installed: ${s.dest}`,
+    outdated: `lyricq${v(s.installed_version)} is installed: ${s.dest}. This app includes ${s.bundled_version === s.installed_version ? "a different build of it" : `version${v(s.bundled_version)}`}.`,
+    foreign: `${s.dest} exists${s.installed_version ? ` (version ${s.installed_version})` : ""}, but LyricQ did not install it.`,
+  };
+  $("cli-status").textContent = text[s.state];
+  const label = { missing: "Install", current: "", outdated: "Update", foreign: "Replace…" }[s.state];
+  $("cli-install").textContent = label;
+  $("cli-install").hidden = !label || !s.bundled_version;
+  $("cli-remove").hidden = s.state !== "current" && s.state !== "outdated";
+  const there = s.state !== "missing";
+  $("cli-path").hidden = !there || s.on_path;
+  // Windows has no one-line command that is safe for every PATH: name the folder instead.
+  $("cli-path-cmd").textContent = s.path_command || `Add to the user variable "Path": ${dirname(s.dest)}`;
+  $("cli-other").hidden = !s.other;
+  if (s.other) {
+    $("cli-other").textContent = there
+      ? s.other_first
+        ? `Your terminal runs another lyricq first: ${s.other}`
+        : `Another lyricq is also installed: ${s.other}. Your terminal runs the one from LyricQ first.`
+      : `lyricq is already available in your terminal: ${s.other}`;
+  }
+}
+
+async function cliInstall() {
+  showError("");
+  if (state.cli.state !== "foreign") return cliTool("install");
+  if (await ask(`Replace ${state.cli.dest}? LyricQ did not install it, and the current file will be lost.`, { title: "LyricQ", kind: "warning" })) {
+    return cliTool("replace");
+  }
+}
+
 // ------------------------------------------------------------------ keys
 
 function onKey(e) {
@@ -949,6 +1001,9 @@ async function init() {
   $("redo").addEventListener("click", () => restore(state.redo, state.undo));
   $("save").addEventListener("click", () => saveJson(false).catch((e) => showError(String(e))));
   $("export").addEventListener("click", doExport);
+  $("cli-install").addEventListener("click", cliInstall);
+  $("cli-remove").addEventListener("click", () => { showError(""); cliTool("remove"); });
+  cliTool("status"); // not awaited: asking the shell for its PATH can take a second
   $("pick-out").addEventListener("click", async () => {
     const d = await open({ directory: true, multiple: false });
     if (typeof d === "string") { state.outDir = d; $("out-dir").textContent = d; }
