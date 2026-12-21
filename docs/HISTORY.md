@@ -159,6 +159,10 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   - Run on macOS with two real builds and a local server: 0.1.0 became 0.1.1 and restarted; an altered package and an
     old one announced as new were refused and left the app intact.
   - **Losing the private key ends updates** for every installed copy: they accept only that key.
+- **Repository and branch rules** (2026-12-22): public at `emotionq-labs/lyricq`, with MasterQ's settings copied through the
+  GitHub API: default branch `develop`, merge commits only, `main` and `develop` need a PR with the three CI checks and
+  `branch-policy`, administrators included. `main` starts at the first commit, like MasterQ's. The organization is on
+  the free plan, where only public repositories can have branch protection.
 - **Export never overwrites by default** and checks every target before writing any.
 - Tested with a mocked `window.__TAURI__` in Chromium (Playwright): tap, nudge, undo/redo, edge drag (100 px →
   expected ms exactly), table edits, export arguments, save, light/dark screenshots. The real window has only been
