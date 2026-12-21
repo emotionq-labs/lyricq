@@ -44,8 +44,7 @@
 
 ## 3. 릴리스와 배포 (M4)
 
-### R5. 저장소와 릴리스
-- `emotionq-labs/lyricq` 생성(소유자 결정), `main`/`develop` 보호, CI 3종과 `branch-policy` 활성화.
+### R5. 릴리스
 - MasterQ 기반 릴리스 워크플로: CLI 바이너리(macOS arm64/x64는 Metal 포함, Windows, Linux)와 Tauri 설치 파일, 두
   changelog로 릴리스 노트 구성. 우선 로컬(ad-hoc) 서명.
 - 앱 업데이트 켜기(구현됨. `tauri.conf.json`의 `plugins.updater.pubkey`가 비어 있는 동안 꺼짐): 키 쌍을 만들고

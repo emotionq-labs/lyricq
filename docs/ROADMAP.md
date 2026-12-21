@@ -47,9 +47,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 
 ## 3. Release and distribution (M4)
 
-### R5. Repository and release
-- Create `emotionq-labs/lyricq` (owner's decision), protect `main`/`develop`, enable the three CI checks and
-  `branch-policy`.
+### R5. Release
 - Release workflow based on MasterQ's: CLI binaries (macOS arm64/x64 with Metal, Windows, Linux) and Tauri installers,
   release notes from both changelogs. Local (ad-hoc) signing first.
 - Switch in-app updates on (built, off while `plugins.updater.pubkey` in `tauri.conf.json` is empty): create the key pair
