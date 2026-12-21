@@ -52,6 +52,10 @@ into `HISTORY.md` and deleting it here, in the same pull request.
   `branch-policy`.
 - Release workflow based on MasterQ's: CLI binaries (macOS arm64/x64 with Metal, Windows, Linux) and Tauri installers,
   release notes from both changelogs. Local (ad-hoc) signing first.
+- Switch in-app updates on (built, off while `plugins.updater.pubkey` in `tauri.conf.json` is empty): create the key pair
+  (`cargo tauri signer generate`), commit only the public key, keep a backup of the private one, and give the workflow
+  `TAURI_SIGNING_PRIVATE_KEY` and its password as secrets. Build with `scripts/bundle_gui.py`, upload the packages and
+  `latest.json` (`scripts/update_manifest.py`). Then try an update on Windows and Linux; only macOS was run.
 - Homebrew tap (formula + cask), crates.io (`lyricq-core`, `lyricq-cli`), later winget/Scoop.
 
 ### R6. Developer ID signing and notarization, Windows code signing

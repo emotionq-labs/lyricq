@@ -5,9 +5,12 @@ The app offers to install the `lyricq` CLI it ships, so the CLI is built first a
 as an external binary. That lives in tauri.bundle.conf.json, not tauri.conf.json: Tauri refuses to
 build without the file, which would break a plain `cargo build` or `cargo test`.
 
+With TAURI_SIGNING_PRIVATE_KEY set (the key or the path of its file), it also makes the signed packages for in-app updates;
+scripts/update_manifest.py lists them for the app.
+
 Usage: bundle_gui.py [--metal] [-- tauri build options, e.g. --bundles app]
 """
-import os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUI = os.path.join(ROOT, "crates", "lyricq-gui")
@@ -30,7 +33,10 @@ def main():
     os.makedirs(dest, exist_ok=True)
     shutil.copyfile(os.path.join(target, "release", "lyricq" + exe), os.path.join(dest, f"lyricq-{host}{exe}"))
     os.chmod(os.path.join(dest, f"lyricq-{host}{exe}"), 0o755)
-    subprocess.run(["cargo", "tauri", "build", "--config", "tauri.bundle.conf.json"] + features + extra,
+    signed = []
+    if os.environ.get("TAURI_SIGNING_PRIVATE_KEY"):
+        signed = ["--config", json.dumps({"bundle": {"createUpdaterArtifacts": True}})]
+    subprocess.run(["cargo", "tauri", "build", "--config", "tauri.bundle.conf.json"] + signed + features + extra,
                    cwd=GUI, check=True)
 
 

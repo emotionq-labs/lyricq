@@ -2,6 +2,7 @@
 //! output happen in `lyricq-core` through the commands below.
 pub mod cli_install;
 pub mod ops;
+mod updates;
 
 use lyricq_core::Timeline;
 use ops::{AlignRequest, Capabilities, ExportRequest, Peaks, Progress};
@@ -147,10 +148,36 @@ async fn cli_tool(app: AppHandle, action: CliAction) -> Result<cli_install::Stat
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn update_check(app: AppHandle, look: bool) -> Result<updates::Status, String> {
+    updates::check(app, look).await
+}
+
+#[tauri::command]
+async fn update_download(app: AppHandle) -> Result<(), String> {
+    updates::download(app).await
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Restarting would throw a running alignment away.
+        let _idle = engine
+            .try_lock()
+            .map_err(|_| "wait until the alignment has finished".to_string())?;
+        updates::install(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(updates::Pending::default())
         .invoke_handler(tauri::generate_handler![
             capabilities,
             source,
@@ -161,7 +188,10 @@ pub fn run() {
             load_timeline,
             save_timeline,
             export,
-            cli_tool
+            cli_tool,
+            update_check,
+            update_download,
+            update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running LyricQ");

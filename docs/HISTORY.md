@@ -150,6 +150,15 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   - `externalBin` is in `tauri.bundle.conf.json`: in the main config, a missing binary breaks every `cargo build`.
   - Tested with a quarantined copy of the real `.app`: running the bundled CLI is blocked there, so the app uses its own
     version number instead of asking the file, and copies bytes only (`fs::copy` can carry the quarantine mark along).
+- **In-app updates** (2026-12-21, `tauri-plugin-updater`): `latest.json` on the GitHub release, checked at start,
+  installed only on request, since a restart would lose unsaved edits (asked again after the download).
+  - `requireSignedVersion` is on: `latest.json` itself is not signed, so without it an old, validly signed package could be
+    offered as a new version.
+  - Off without a public key and outside an installed app: under `cargo run` the updater would replace `target/release`.
+  - `tauri build` reads `TAURI_SIGNING_PRIVATE_KEY` (key or file path), not the `_PATH` variable that `signer sign` takes.
+  - Run on macOS with two real builds and a local server: 0.1.0 became 0.1.1 and restarted; an altered package and an
+    old one announced as new were refused and left the app intact.
+  - **Losing the private key ends updates** for every installed copy: they accept only that key.
 - **Export never overwrites by default** and checks every target before writing any.
 - Tested with a mocked `window.__TAURI__` in Chromium (Playwright): tap, nudge, undo/redo, edge drag (100 px →
   expected ms exactly), table edits, export arguments, save, light/dark screenshots. The real window has only been

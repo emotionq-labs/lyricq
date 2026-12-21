@@ -913,6 +913,57 @@ async function cliInstall() {
   }
 }
 
+// ------------------------------------------------------------------ updates
+
+const AUTO_UPDATE_KEY = "lyricq.check-updates"; // "off" when the user opted out
+
+async function initUpdates() {
+  const s = await invoke("update_check", { look: false });
+  $("update-box").hidden = !s.supported;
+  if (!s.supported) return;
+  $("update-auto").checked = localStorage.getItem(AUTO_UPDATE_KEY) !== "off";
+  // At start, being offline is not worth an error message.
+  if ($("update-auto").checked) await checkUpdate(true);
+}
+
+async function checkUpdate(quiet) {
+  $("update-check").disabled = true;
+  $("update-status").textContent = quiet ? "" : "Checking…";
+  try {
+    const s = await invoke("update_check", { look: true });
+    $("update-status").textContent = s.version ? `Version ${s.version} is available.` : `Version ${s.current} is the latest.`;
+    $("update-banner").hidden = !s.version;
+    if (s.version) {
+      $("update-title").textContent = `LyricQ ${s.version} is available (you have ${s.current}).`;
+      $("update-notes").textContent = s.notes || "";
+      $("update-notes-box").hidden = !s.notes;
+    }
+  } catch (e) {
+    $("update-status").textContent = quiet ? "" : `Could not check: ${e}`;
+  } finally {
+    $("update-check").disabled = false;
+  }
+}
+
+async function installUpdate() {
+  const buttons = [$("update-go"), $("update-later"), $("update-check")];
+  showError("");
+  buttons.forEach((b) => { b.disabled = true; });
+  $("update-bar").removeAttribute("value"); // moving bar until the size is known
+  $("update-bar").hidden = false;
+  try {
+    await invoke("update_download");
+    // Asked after the download: the timeline may have been edited meanwhile.
+    if (state.dirty && !(await ask("Restart without saving the timeline edits?", { title: "LyricQ", kind: "warning" }))) return;
+    await invoke("update_install"); // restarts the app
+  } catch (e) {
+    showError(`update: ${e}`);
+  } finally {
+    $("update-bar").hidden = true;
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
 // ------------------------------------------------------------------ keys
 
 function onKey(e) {
@@ -1004,6 +1055,10 @@ async function init() {
   $("cli-install").addEventListener("click", cliInstall);
   $("cli-remove").addEventListener("click", () => { showError(""); cliTool("remove"); });
   cliTool("status"); // not awaited: asking the shell for its PATH can take a second
+  $("update-check").addEventListener("click", () => checkUpdate(false));
+  $("update-go").addEventListener("click", installUpdate);
+  $("update-later").addEventListener("click", () => { $("update-banner").hidden = true; });
+  $("update-auto").addEventListener("change", (e) => localStorage.setItem(AUTO_UPDATE_KEY, e.target.checked ? "on" : "off"));
   $("pick-out").addEventListener("click", async () => {
     const d = await open({ directory: true, multiple: false });
     if (typeof d === "string") { state.outDir = d; $("out-dir").textContent = d; }
@@ -1026,6 +1081,10 @@ async function init() {
     $("bar").value = pct;
     $("status").textContent = `${STAGE_LABEL[stage] || stage}${detail ? ` ${detail}` : ""} ${Math.round(pct)}%`;
   });
+  await listen("update://progress", (e) => {
+    if (e.payload !== null) $("update-bar").value = e.payload;
+  });
+  initUpdates().catch(() => {}); // not awaited: it may wait for the network
   const drop = $("drop");
   await listen("tauri://drag-enter", () => drop.classList.add("over"));
   await listen("tauri://drag-leave", () => drop.classList.remove("over"));

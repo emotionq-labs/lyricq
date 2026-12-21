@@ -13,6 +13,8 @@ project uses [Semantic Versioning](https://semver.org/).
   and undo; a word mode applies the same keys and dragging to single words; save the JSON and export any format, CSV frame columns included.
 - `lyricq-gui`: install, update and remove the `lyricq` command from the app. `scripts/bundle_gui.py` builds the app with
   the command inside.
+- `lyricq-gui`: in-app updates from signed GitHub releases, installed only when you ask; the check at start can be
+  turned off. `scripts/update_manifest.py` writes the `latest.json` a release needs.
 - `lyricq-core`: lyrics-to-audio alignment engine — audio decoding (WAV/FLAC/MP3/M4A/OGG), Whisper (whisper.cpp)
   recognizer with DTW token timestamps, semi-global character alignment of the transcript against the lyrics,
   outlier rejection, a second recognition pass for unmatched lines, hallucination (collapsed timestamp) filtering,

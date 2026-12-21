@@ -62,6 +62,12 @@ cargo run --release -p lyricq-gui --features metal   # macOS GPU 사용. 다른 
 cargo)에서 설치한 `lyricq`는 지우지 않으며, 확인을 받은 뒤에만 바꿉니다. `scripts/bundle_gui.py`로 만든 앱에는 명령이 들어 있고,
 `cargo run`으로 실행할 때는 `cargo build --release -p lyricq-cli`를 한 번 해 두면 됩니다.
 
+### 앱 업데이트
+
+설치한 앱은 시작할 때 GitHub에 새 릴리스가 있는지 확인하고, 있으면 맨 위에 알려 줍니다. *Update and restart*를 누르기 전에는
+아무것도 내려받지 않으며, 서명이 올바른 파일만 설치합니다. 맨 아래 *Updates*에서 자동 확인을 끄거나 직접 확인할 수 있습니다.
+`lyricq` 명령은 따로 업데이트되며, 해당 칸의 버튼을 사용합니다.
+
 ## 빠른 시작
 
 ```bash

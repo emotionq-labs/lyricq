@@ -23,6 +23,17 @@
   </header>
 
   <main>
+    <section id="update-banner" hidden>
+      <div class="row wrap">
+        <b id="update-title"></b>
+        <span class="spacer"></span>
+        <progress id="update-bar" max="100" hidden></progress>
+        <button id="update-later">Later</button>
+        <button id="update-go" class="primary">Update and restart</button>
+      </div>
+      <details id="update-notes-box"><summary class="small">What's new</summary><p id="update-notes" class="small notes"></p></details>
+    </section>
+
     <section id="drop" class="drop">
       <p>Drop an audio file (with its lyrics file), or a timeline <code>.json</code>, here</p>
       <div class="row">
@@ -114,6 +125,15 @@
       <div class="row">
         <button id="cli-install" hidden></button>
         <button id="cli-remove" hidden>Remove</button>
+      </div>
+    </section>
+
+    <section id="update-box" hidden>
+      <h2>Updates</h2>
+      <div class="row wrap">
+        <button id="update-check">Check for updates</button>
+        <label class="check"><input type="checkbox" id="update-auto" /> Check when the app starts</label>
+        <span id="update-status" class="muted small"></span>
       </div>
     </section>
 

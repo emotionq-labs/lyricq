@@ -67,6 +67,13 @@ your `PATH`, the app shows what to add; it never edits your shell settings. Afte
 replaced if you confirm. Apps built with `scripts/bundle_gui.py` include the command; under `cargo run` it is there once
 `cargo build --release -p lyricq-cli` has run.
 
+### App updates
+
+When it starts, the installed app asks GitHub whether a newer release exists, and shows it at the top. Nothing is downloaded
+until you press *Update and restart*; the package is installed only if its signature is valid. Turn the check off, or
+run it yourself, under *Updates* at the bottom. This is separate from the `lyricq` command, which you update with its
+own button.
+
 ## Quick start
 
 ```bash
