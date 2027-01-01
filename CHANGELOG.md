@@ -11,6 +11,10 @@ project uses [Semantic Versioning](https://semver.org/).
 - `lyricq-gui`: new design built around the lyric sheet. Lines fill in as they are sung and lines to check are highlighted,
   above a blue timeline that stays in view; words are edited in place. Opening and aligning have their own start view,
   and export, the command line tool and updates moved into panels.
+- Line starts and ends are more precise: both presets now place them on the separated vocals (median error of line starts
+  over 10 songs 0.17 → 0.12 s). `fast` therefore also uses the `mdx-vocals` model (30 MB) and takes a few seconds more per
+  song; `--no-separate` skips it, and without the model the CLI prints a note and goes on.
+- A line now lasts until the next one when the pause between them is 2 s or shorter.
 
 ### Added
 - `lyricq-gui`: a button that jumps to the next line to check, and buttons for *starts now* / *ends now*.
