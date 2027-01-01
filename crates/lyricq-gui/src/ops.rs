@@ -45,11 +45,10 @@ pub struct Capabilities {
 }
 
 fn preset_models(p: Preset) -> Vec<&'static ModelInfo> {
-    let mut v = vec![models::find(p.model_name()).expect("preset model is registered")];
-    if p.separate() {
-        v.push(models::find(models::SEPARATION_MODEL).expect("separation model is registered"));
-    }
-    v
+    vec![
+        models::find(p.model_name()).expect("preset model is registered"),
+        models::find(models::SEPARATION_MODEL).expect("separation model is registered"),
+    ]
 }
 
 pub fn capabilities() -> Capabilities {
@@ -65,7 +64,7 @@ pub fn capabilities() -> Capabilities {
             PresetInfo {
                 name: preset_name(p),
                 model: p.model_name(),
-                separate: p.separate(),
+                separate: !p.recognize_mix(),
                 installed: missing == 0,
                 download_mb: missing.div_ceil(1_000_000),
             }
@@ -138,6 +137,20 @@ pub fn peaks(path: &Path, buckets: usize) -> Result<Peaks> {
         mono.sample_rate,
         buckets.clamp(1, 200_000),
     ))
+}
+
+/// The decoded song for playback: `u32` sample rate, `u32` frames, then the left and right channels as
+/// `i16`, all little endian. Same decoder as the waveform and the aligner, so the times agree.
+pub fn pcm(path: &Path) -> Result<Vec<u8>> {
+    let audio = audio::read_audio(path).map_err(err)?.to_stereo();
+    let frames = u32::try_from(audio.frames()).map_err(err)?;
+    let mut out = Vec::with_capacity(8 + audio.frames() * 4);
+    out.extend(audio.sample_rate.to_le_bytes());
+    out.extend(frames.to_le_bytes());
+    for &s in audio.channels.iter().flatten() {
+        out.extend(((s * 32768.0) as i16).to_le_bytes()); // `as` saturates
+    }
+    Ok(out)
 }
 
 fn envelope(samples: &[f32], sample_rate: u32, buckets: usize) -> Peaks {
@@ -238,7 +251,7 @@ impl Engine {
 
         let info = models::find_or_err(preset.model_name()).map_err(err)?;
         let model_path = ensure_model(info, &*report)?;
-        if preset.separate() && self.separator.is_none() {
+        if self.separator.is_none() {
             let sinfo = models::find_or_err(models::SEPARATION_MODEL).map_err(err)?;
             let spath = ensure_model(sinfo, &*report)?;
             self.separator = Some(lyricq_core::separate::Separator::load(&spath).map_err(err)?);
@@ -255,16 +268,14 @@ impl Engine {
             self.recognizer = Some((info.name.to_string(), gpu, rec));
         }
         let (_, _, rec) = self.recognizer.as_mut().expect("loaded above");
-        let separator: Option<&dyn pipeline::VocalSeparator> = if preset.separate() {
-            self.separator
-                .as_ref()
-                .map(|s| s as &dyn pipeline::VocalSeparator)
-        } else {
-            None
-        };
+        let separator = self
+            .separator
+            .as_ref()
+            .map(|s| s as &dyn pipeline::VocalSeparator);
         let opts = AlignOptions {
             language: req.language.clone().or_else(|| Some("auto".into())),
             level,
+            recognize_mix: preset.recognize_mix(),
             ..Default::default()
         };
         let r = report.clone();
@@ -383,6 +394,27 @@ mod tests {
         assert_eq!(p.min, vec![0.0, -0.25]);
         let p = envelope(&[], 16_000, 4);
         assert_eq!(p.max.len(), 4);
+    }
+
+    #[test]
+    fn pcm_is_planar_stereo() {
+        // A mono 16-bit WAV with three samples.
+        let samples = [0i16, 16384, -32768];
+        let mut wav = b"RIFF\x2a\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data\x06\0\0\0");
+        wav.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+        let p = tmp().join("pcm.wav");
+        std::fs::write(&p, wav).unwrap();
+        let out = pcm(&p).unwrap();
+        assert_eq!(out[..4], 8000u32.to_le_bytes());
+        assert_eq!(out[4..8], 3u32.to_le_bytes());
+        let got: Vec<i16> = out[8..]
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(got, [samples, samples].concat());
     }
 
     #[test]

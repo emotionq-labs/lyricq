@@ -1564,12 +1564,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-range"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "094497de5e699d605388519b2b6f00ee17bd079043eb6de017d17e62ebcb701b"
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2099,7 +2093,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lyricq-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2109,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "lyricq-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
@@ -2132,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "lyricq-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lyricq-core",
  "serde",
@@ -4155,7 +4149,6 @@ dependencies = [
  "gtk",
  "heck",
  "http",
- "http-range",
  "jni 0.21.1",
  "libc",
  "log",

@@ -17,6 +17,8 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | 0.1.0 | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
 | 2026-12-21 | 0.1.0 | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
 | 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
+| 2027-01-01 | 0.2.0 | GUI redesign (the lyric sheet), playback on the audio clock, end nudge keys, edge snapping |
+| 2027-01-01 | 0.2.0 | Line starts and ends placed on the vocal stem, in both presets |
 
 ## Architecture
 
@@ -26,7 +28,7 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
                      lyrics.rs    .txt / .lrc / .md → Lyrics (sections, stanzas, --parts singer/backing)
                      text.rs      word/syllable split, normalization (NFKC, jamo, kana folding), language guess
                      align/       Recognizer trait, whisper.rs (whisper-rs + DTW), match_words, outlier rejection,
-                                  collapsed-timestamp filter, fill_gaps, tidy, vad.rs
+                                  collapsed-timestamp filter, fill_gaps, tidy, vad.rs, voice.rs (line starts/ends on the stem)
                      pipeline.rs  two-pass alignment → Timeline
                      timeline.rs  canonical JSON model (schema version 1)
                      formats.rs   JSON, LRC, Enhanced LRC, SRT, VTT, CSV
@@ -34,8 +36,8 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
 crates/lyricq-cli    main.rs      align, batch, convert, models
 crates/lyricq-gui    src/ops.rs   GUI operations without Tauri types (models + download, cached Engine, peaks,
                                   load/save JSON, export); src/lib.rs wires them as Tauri commands
-                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); audio plays through the asset
-                                  protocol
+                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); player.js plays
+                                  the decoded song (`pcm` command) with Web Audio
 examples/m0.rs           one configuration on one song (debug env: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
                          LYRICQ_WHISPER_LOG)
 scripts/eval_lines.py    line-start accuracy of one timeline against a reference CSV (pairs lines by text)
@@ -44,8 +46,8 @@ scripts/bench.py         runs `lyricq align` over a manifest of reference songs 
 
 ### Alignment pipeline (v1 `whisper` backend)
 
-1. Decode. With preset `accurate` or `--separate`: resample to 44.1 kHz stereo and separate the vocals (below). Mix down to mono and
-   resample to 16 kHz.
+1. Decode, resample to 44.1 kHz stereo and separate the vocals (below; not with `--no-separate`). `accurate` and
+   `--separate` recognize the stem, `fast` the full mix. Mix down to mono and resample to 16 kHz.
    Every recognition window starts at its first voiced frame minus 1 s (energy VAD).
 2. Whisper (greedy, temperature 0) with DTW token timestamps; the opening lyrics (≤100 CJK / 350 Latin characters) are
    the initial prompt. Token onset = `t_dtw` − 400 ms (see measurements).
@@ -64,11 +66,14 @@ scripts/bench.py         runs `lyricq align` over a manifest of reference songs 
    every window of ≤30 s is decoded as a single segment (whisper.cpp abort, see pitfalls).
 7. Interpolate unmatched words between anchors by character weight inside voiced frames (energy VAD); a run in a long gap
    hugs the next line if it starts a line, else trails the previous one.
-8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato), add
-   a 300 ms tail to line ends.
-9. Vocal stem only: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
+8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato).
+9. When the stem was recognized: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
    of its recognized start.
-10. Add 200 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
+10. With a stem (`align/voice.rs`): each line start moves to the dip in the voice level before the rise into a syllable,
+    weighing dip depth against distance from the expected start, never past the neighbouring words. A line ends at the
+    first pause of ≥500 ms after its last word.
+11. Add 170 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
+12. A pause of ≤2 s before the next line is closed; before a longer one, without a stem, the line gets a 300 ms tail.
 
 ### Vocal separation
 
@@ -104,13 +109,16 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   model keeps its own license, so none of them can be a default (MODELS.md).
 - **tract instead of onnxruntime (`ort`)**: pure Rust, no native library to ship or link per platform, CPU only.
   Speed is acceptable once chunks run in parallel. Revisit if a heavier model needs a GPU.
-- **Separation follows the preset** (owner's decision, 2026-12-19, replacing the plan's "on by default"): `accurate`
-  separates, `fast` does not; `--separate` / `--no-separate` override. With `small` on CPU separation did not help on the
+- **Both presets separate the vocals** (2027-01-01): `fast` still recognizes the full mix, and uses the stem only to place
+  lines ("Line timing on the vocal stem"). It costs 6-15 s per song. Without the model the CLI says so and goes on.
+- **What is recognized follows the preset** (owner's decision, 2026-12-19, replacing the plan's "on by default"): `accurate`
+  recognizes the separated vocals, `fast` does not; `--separate` / `--no-separate` override. With `small` on CPU separation did not help on the
   reference song (one line worse at ±0.5 s and ±1 s) and costs ~6 s per 4-minute song; with `large-v3-turbo` it was
   both the most accurate result and the fix for the CPU repetition loop (table below).
 - **Onset snapping only on the vocal stem** (`AlignOptions::vocals_only`): on a full mix, instrument onsets would be
   mistaken for the voice.
-- **Lines start on the voice** (owner's reference, 2026-12-21): +200 ms on every time, see "Voice start calibration".
+- **Lines start on the voice** (owner's reference, 2026-12-21): +200 ms on every time, see "Voice start calibration"
+  (170 ms since 2027-01-01).
   This replaces the next decision, which was measured against references that start lines before the voice.
 - **No line-start offset** (superseded). Over 8 songs an extra shift of line starts makes ≤0.3 s worse (0 ms 83.7 %, −50 ms 83.4 %,
   −100 ms 78.3 %, `fast`); per-song median errors range from −0.12 s to +0.12 s, so there is no common bias left to
@@ -126,8 +134,29 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   Over 9 songs accuracy is unchanged (≤0.3 s: `fast` 70.4 → 69.9 %, `accurate` 73.9 → 73.6 %); *Works On My Machine*
   lost 3-4 lines, its recognizer prompt having changed, and *맨발* gained. The point is clean output, not accuracy.
 
+### GUI design (2027-01-01)
+
+- **Deliberately unlike MasterQ** (owner's request). MasterQ is an instrument panel: navy and mint, three panes of meters
+  and settings. LyricQ is a lyric sheet being proofread: large words on plain paper, and one blue dock (the logo's color, in
+  both themes) for everything about time.
+- **Yellow means "check this" in the editor**, in the sheet, the overview and the waveform; it goes away once the line is
+  edited. Do not use it for other states there. The start view also uses it, for progress.
+- **The sheet is the karaoke view, the line table and the word list in one.** Line spans are built once per render and only
+  a CSS variable changes during playback, so words stay clickable while the song runs.
+- **Two views** (start, sheet) instead of one long page, so the dock never scrolls away; rare settings are in panels.
+- Figtree (OFL, Latin only, 19 KB) is bundled; Korean and Japanese use the system font to keep the app small.
+
 ### GUI editor decisions
 
+- **Playback uses Web Audio, not `<audio>`** (2027-01-01). Measured in macOS WebKit: after `play()` the element's
+  `currentTime` ran ahead to 353 ms, stalled for about 230 ms until the sound caught up, and went on; a tap in that time was
+  up to 0.35 s off. The position now comes from the audio clock minus the output latency: no stall, first movement after
+  30 ms (90 ms when the device was closed). Do not go back to the element's clock.
+  - Rust decodes the song (`pcm`), so playback, waveform and aligner share one decoder and one time axis. It costs about
+    12 MB of memory per minute of 16-bit stereo while loading and twice that as float afterwards.
+  - Web Audio has no pitch-preserving speed, so 0.5× and 0.75× use a small WSOLA stretcher; clicks in a test signal landed
+    within 20 ms of their place, without drift.
+  - Binary IPC needs `connect-src ipc:` in the CSP. The asset protocol, which could read any file, is no longer enabled.
 - **Logic in `ops.rs`, Tauri only in `lib.rs`**, as in MasterQ, so the operations are unit-tested without a window.
 - **Models stay loaded** in an `Engine` between runs (recognizer reloaded only when model or GPU changes); a missing
   model is downloaded with progress instead of failing, since a GUI user cannot pass `--download`.
@@ -307,6 +336,35 @@ Tried and dropped: snapping to energy rises after the start (leave-one-song-out 
 the constant on *Don't Skip Me*), worth another look together with a CTC backend.
 
 Reference rows 12 (start after its end) and 31 (`01:53.23`, voice at 1:52.7) look like typos; they stay in the numbers.
+
+### Line timing on the vocal stem (2027-01-01)
+
+The owner corrected the `fast` result of *기억을 세탁하는 밤* (51 lines) in the GUI: 38 starts moved, nearly all earlier, by
+up to 0.5 s, and most line ends moved to the next line's start. On the vocal stem the corrected starts sit in the short
+dip of the voice level just before a syllable, also inside continuous singing, where there is no silence for the VAD.
+
+Ten songs (575 lines): this one, *Don't Skip Me* (the CapCut SRT) and the 8 older references. Line starts, before → after:
+
+| | `fast` GPU | `fast` CPU | `accurate` GPU |
+|---|---|---|---|
+| all songs, median error | 168 → 124 ms | 177 → 136 ms | 164 → 123 ms |
+| all songs, ≤0.1 s | 33 → 45 % | 31 → 44 % | 35 → 46 % |
+| all songs, ≤0.3 s | 72 → 77 % | 69 → 75 % | 75 → 78 % |
+| all songs, ≤1 s | 97 → 97 % | 95 → 96 % | 96 → 97 % |
+| 8 older, centred per song, ≤0.1 s | 45 → 50 % | 44 → 50 % | 47 → 49 % |
+| 8 older, centred per song, ≤0.2 s | 73 → 72 % | 72 → 70 % | 70 → 73 % |
+| *기억을 세탁하는 밤*, median error | 110 → 40 ms | 156 → 59 ms | 121 → 50 ms |
+| *Don't Skip Me*, median error | 47 → 27 ms | 60 → 24 ms | 54 → 30 ms |
+| line ends, all songs, ≤0.3 s | 63 → 70 % | 60 → 68 % | 61 → 70 % |
+
+- The constants were chosen on these same ten songs, so new songs may do slightly worse. Lines the owner left untouched
+  in the first song count as exact although some may just not have been checked; that favours the old numbers.
+- Closing pauses: 0 / 0.5 / 1 / 2 / 3 s gave 67 / 66 / 67 / 70 / 73 % of ends within 0.3 s (`fast`). 2 s was kept: the
+  owner leaves longer pauses empty. *Don't Skip Me* loses (its reference ends lines with the voice): `accurate` 79 → 62 %.
+- `--no-separate` (no stem) only gets the new constant and the pause rule: median error 168 → 144 ms.
+- **Not fixed:** lines that the recognizer puts seconds away. In *기억을 세탁하는 밤* that is four lines around 2:00 with
+  `accurate` (up to 2.1 s) and the first lines with `fast` on the CPU (up to 7.8 s). The stem only refines a start that
+  is already within about 0.35 s.
 
 ## Pitfalls
 

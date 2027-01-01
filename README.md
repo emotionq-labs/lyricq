@@ -13,10 +13,9 @@ macOS, Windows and Linux.
 - **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
   share `lyricq-core`.
 
-> Status: `0.1.0`, the first release. Lines start where the voice does: against a song timed by ear,
-> 88.7 % of line starts are within 0.3 s and 96.2 % within 1 s with `accurate` (one song; more numbers in
-> [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`. The GUI
-> editor is a first version.
+> Status: `0.2.0`. Lines start where the voice does: over ten songs,
+> 78 % of line starts are within 0.3 s of the reference and 97 % within 1 s with `accurate` (more numbers in
+> [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`.
 
 ## Install
 
@@ -61,21 +60,22 @@ Drop a song (its lyrics file with the same name is picked up automatically) or a
 | Enter | Tap: the selected line starts at the playhead, the next line is selected |
 | `]` | The selected line ends at the playhead |
 | ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
+| ⌘← / ⌘→ (Ctrl+← / Ctrl+→) | Move the selected line's end by 50 ms; with Shift 10 ms |
 | ↑ / ↓ | Select the previous / next line |
-| Drag a line edge in the waveform | Move that line's start or end |
-| W | Word mode on / off: Enter, `]`, ← / → and dragging act on the selected word instead of the line |
+| Drag a line edge in the waveform | Move the start or end. Near the previous line’s end or next line’s start, the edge snaps to it; while paused it also snaps to the playhead, for words too. |
+| W | Word mode on / off: Enter, `]`, the arrow keys and dragging act on the selected word instead of the line |
 | `,` / `.` | Word mode: previous / next word |
 | ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y) | Undo / redo |
 | ⌘S (Ctrl+S) | Save the timeline JSON |
 
-Lines below confidence 0.6 are red until you edit them. Words and syllables follow their line when it moves, so
+Lines below confidence 0.6 are highlighted until you edit them, and the button next to the song title jumps to the next one. Words and syllables follow their line when it moves, so
 fix lines first, then words. A line's start and end follow its first and last word. Lines stay
 in order: a line moved past its neighbour pushes it along. *Export* writes any of the formats (CSV frame columns
 included) to `lyrics/` next to the audio, and never overwrites a file unless you tick *Overwrite existing files*.
 
 ### Command line tool from the app
 
-The *Command line tool* section at the bottom of the app installs the `lyricq` command it ships, without administrator
+*Settings → Command line tool* installs the `lyricq` command it ships, without administrator
 rights: to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\LyricQ\bin` on Windows. If that folder is not on
 your `PATH`, the app shows what to add; it never edits your shell settings. After an app update the button becomes
 *Update*; *Remove* deletes the command again. A `lyricq` from elsewhere (Homebrew, cargo) is never removed, and only
@@ -86,13 +86,13 @@ replaced if you confirm. Apps built with `scripts/bundle_gui.py` include the com
 
 When it starts, the installed app asks GitHub whether a newer release exists, and shows it at the top. Nothing is downloaded
 until you press *Update and restart*; the package is installed only if its signature is valid. Turn the check off, or
-run it yourself, under *Updates* at the bottom. This is separate from the `lyricq` command, which you update with its
+run it yourself, under *Settings → Updates*. This is separate from the `lyricq` command, which you update with its
 own button.
 
 ## Quick start
 
 ```bash
-lyricq models download small                       # once: 190 MB, SHA-256 verified
+lyricq models download small mdx-vocals            # once: 220 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -100,7 +100,8 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 Add `--download` to `align`/`batch` to fetch a missing model automatically. For the best accuracy use
-`--preset accurate` (`large-v3-turbo` + vocal separation; models `large-v3-turbo` and `mdx-vocals`, 574 MB + 30 MB).
+`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use `mdx-vocals` (30 MB) to place line starts and ends on the
+voice; without it `fast` still works, with less precise times.
 
 ## Commands
 
@@ -119,9 +120,9 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically. For 
 | `--level` | `line` | `line`, `word` or `syllable` (Korean syllables, Japanese morae) |
 | `-f, --format` | `lrc` | Comma-separated: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | `lyrics/` next to the audio | Output folder. Source files are never modified |
-| `--preset` | `fast` | `fast` = `small` model on the full mix; `accurate` = `large-v3-turbo` on separated vocals |
+| `--preset` | `fast` | `fast` = `small` model listening to the full mix; `accurate` = `large-v3-turbo` listening to the separated vocals. Both place lines on the separated vocals |
 | `--model` | — | Any recognition model from `lyricq models list` (overrides `--preset`) |
-| `--separate` / `--no-separate` | by preset | Force vocal separation on or off (default: off with `fast`, on with `accurate`) |
+| `--separate` / `--no-separate` | by preset | `--separate`: recognize the separated vocals also with `fast`. `--no-separate`: never separate; faster, less precise times |
 | `--parts` | off | Keep singer labels and backing vocals (see below) |
 | `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` (`MM:SS.FF`) to CSV |
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
@@ -177,11 +178,11 @@ that directory. Model licenses: [MODELS.md](MODELS.md).
 
 ## How it works
 
-Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; preset `accurate` or `--separate`) → 16 kHz
+Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `fast` still recognizes the full mix) → 16 kHz
 mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
-→ interpolation inside voiced regions, line starts snapped to voice onsets on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+→ interpolation inside voiced regions, line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Contributing and license
 

@@ -1,5 +1,5 @@
 "use strict";
-const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { open, save, ask } = window.__TAURI__.dialog;
 
@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const REVIEW_BELOW = 0.6; // same default as the CLI's --review-below
 const MIN_LINE_MS = 50;
 const EDGE_PX = 6; // grab distance for line edges in the waveform
+const SNAP_PX = 8; // CSS pixels at any waveform zoom
 
 const state = {
   caps: null,
@@ -14,12 +15,13 @@ const state = {
   tl: null, jsonPath: null, peaks: null,
   sel: 0, undo: [], redo: [], dirty: false, busy: false,
   edited: new Set(), // lines timed by hand in this session (confidence stays the aligner's)
+  preset: "fast", follow: true,
   wordMode: false, word: 0, // word editing: index of the selected word in the selected line
   editedWords: new Set(), // "line:word" timed by hand in this session
   view0: 0, // ms at the left edge of the zoomed waveform
   drag: null,
 };
-const player = $("player");
+const player = new Player();
 
 // Build elements without innerHTML: lyrics and file names are untrusted text.
 function h(tag, props = {}, ...kids) {
@@ -53,8 +55,64 @@ function parseMs(text) {
 
 function showError(msg) {
   $("error").textContent = msg || "";
-  $("error").hidden = !msg;
+  $("error-box").hidden = !msg;
 }
+
+// The start view ("setup") and the lyric sheet ("sheet") take turns; the sheet needs a timeline.
+function showView(name) {
+  const sheet = name === "sheet";
+  $("setup").hidden = sheet;
+  $("editor").hidden = $("edit-actions").hidden = $("to-setup").hidden = !sheet;
+  $("to-sheet").hidden = sheet || !state.tl || state.busy;
+  if (!sheet) player.pause();
+  closePops();
+  draw();
+}
+
+// Popovers: one open at a time, closed by Escape or a click elsewhere.
+const POPS = { "export-toggle": "export-box", "settings-toggle": "settings", "keys-toggle": "keys" };
+
+function closePops(except) {
+  for (const [btn, pop] of Object.entries(POPS)) {
+    if (btn === except) continue;
+    $(pop).hidden = true;
+    $(btn).setAttribute("aria-expanded", "false");
+  }
+}
+
+function setupPops() {
+  for (const [btn, pop] of Object.entries(POPS)) {
+    $(btn).addEventListener("click", () => {
+      closePops(btn);
+      $(pop).hidden = !$(pop).hidden;
+      $(btn).setAttribute("aria-expanded", String(!$(pop).hidden));
+    });
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".pop") && !POPS[e.target.closest("button")?.id]) closePops();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = Object.keys(POPS).find((btn) => !$(POPS[btn]).hidden);
+    if (!open) return;
+    closePops();
+    $(open).focus();
+  });
+}
+
+// The picture on the start view: rows of "words", filled up to `part` (0 to 1) of the way.
+const ART = [[90, 150, 60], [190, 80, 120, 70], [70, 110, 210], [240, 90], [120, 60, 170, 100], [80, 200, 110], [160, 130, 70, 90], [210, 100, 140]];
+
+function drawArt(part) {
+  const art = $("art");
+  if (!art.children.length) {
+    art.append(...ART.map((row) => h("div", {}, ...row.map((w) => h("i", { style: `width:${w}px` })))));
+  }
+  const words = [...art.querySelectorAll("i")];
+  const cur = Math.min(words.length - 1, Math.floor(part * words.length));
+  words.forEach((w, k) => { w.className = k < cur ? "on" : k === cur ? "cur" : ""; });
+}
+const ART_IDLE = 0.5;
 
 const nowMs = () => player.currentTime * 1000;
 const durationMs = () => (state.tl ? state.tl.audio.duration_ms : 0) || (player.duration || 0) * 1000;
@@ -67,7 +125,7 @@ async function setAudio(path) {
   state.outDir = src.out_dir;
   state.stem = src.stem;
   if (src.lyrics && !state.lyrics) state.lyrics = src.lyrics;
-  player.src = convertFileSrc(src.audio);
+  player.load(invoke("pcm", { path: src.audio })).catch((e) => showError(`playback: ${e}`));
   state.peaks = null;
   invoke("peaks", { path: src.audio, buckets: 60000 })
     .then((p) => { state.peaks = p; draw(); })
@@ -76,8 +134,11 @@ async function setAudio(path) {
 }
 
 function refreshSource() {
-  $("src-audio").textContent = state.audio ? basename(state.audio) : "No audio";
-  $("src-lyrics").textContent = state.lyrics ? basename(state.lyrics) : "no lyrics";
+  for (const [id, path] of [["src-audio", state.audio], ["src-lyrics", state.lyrics]]) {
+    $(id).textContent = path ? basename(path) : "Not chosen yet";
+    $(id).title = path || "";
+    $(id).classList.toggle("none", !path);
+  }
   $("align-box").hidden = !state.audio;
   $("run").disabled = state.busy || !state.audio || !state.lyrics;
   $("out-dir").textContent = state.outDir || "";
@@ -87,7 +148,7 @@ async function openTimeline(path) {
   const tl = await invoke("load_timeline", { path });
   const audio = await invoke("locate_audio", { json: path, file: tl.audio.file });
   if (audio) await setAudio(audio);
-  else showError(`Audio ${tl.audio.file} not found next to the timeline; open it with "Open audio…".`);
+  else showError(`Audio ${tl.audio.file} not found next to the timeline; choose the song under "Change song or align again".`);
   state.jsonPath = path;
   state.outDir = dirname(path);
   setTimeline(tl);
@@ -107,6 +168,7 @@ async function loadPaths(paths) {
     else if (kind === "other") showError(`Unsupported file: ${basename(p)}`);
   }
   refreshSource();
+  showView("setup");
 }
 
 async function confirmDiscard() {
@@ -121,16 +183,18 @@ async function runAlign() {
   if (!(await confirmDiscard())) return;
   state.busy = true;
   refreshSource();
-  $("bar").hidden = false;
+  showView("setup");
+  $("progress").hidden = false;
   $("bar").value = 0;
-  $("status").textContent = "starting…";
+  $("status").textContent = "Starting…";
+  drawArt(0);
   try {
     state.skipped = "";
     const tl = await invoke("align", {
       req: {
         audio: state.audio,
         lyrics: state.lyrics,
-        preset: $("preset").value,
+        preset: state.preset,
         gpu: $("gpu").checked,
         parts: $("parts").checked,
         level: "syllable",
@@ -138,39 +202,34 @@ async function runAlign() {
     });
     state.jsonPath = null;
     setTimeline(tl);
-    $("status").textContent = `${tl.lines.length} lines, mean confidence ${meanConf(tl).toFixed(2)}${state.skipped ? ` · not aligned (performance notes): ${state.skipped}` : ""}`;
+    if (state.skipped) $("sheet-note").textContent += ` · not aligned (performance notes): ${state.skipped}`;
     state.caps = await invoke("capabilities");
     fillPresets();
   } catch (e) {
     showError(String(e));
-    $("status").textContent = "";
   } finally {
     state.busy = false;
-    $("bar").hidden = true;
+    $("progress").hidden = true;
+    drawArt(ART_IDLE);
+    $("to-sheet").hidden = $("setup").hidden || !state.tl;
     refreshSource();
   }
 }
 
-const STAGE_LABEL = { download: "downloading", decode: "decoding", separate: "separating vocals", recognize: "recognizing", align: "aligning" };
+const STAGE_LABEL = { download: "Downloading", decode: "Decoding", separate: "Separating vocals", recognize: "Recognizing", align: "Aligning" };
 
 function meanConf(tl) {
   return tl.lines.length ? tl.lines.reduce((a, l) => a + l.confidence, 0) / tl.lines.length : 0;
 }
 
 function fillPresets() {
-  const sel = $("preset");
-  const cur = sel.value || "fast";
-  sel.replaceChildren(...state.caps.presets.map((p) => h("option", { value: p.name }, p.name === "fast" ? "Fast" : "Accurate")));
-  sel.value = cur;
-  presetNote();
-}
-
-function presetNote() {
-  const p = state.caps.presets.find((x) => x.name === $("preset").value);
-  if (!p) return;
-  const parts = [`model ${p.model}`, p.separate ? "vocal separation on" : "full mix"];
-  if (!p.installed) parts.push(`first run downloads ${p.download_mb} MB`);
-  $("preset-note").textContent = parts.join(" · ");
+  $("presets").replaceChildren(...state.caps.presets.map((p) => {
+    const input = h("input", { type: "radio", name: "preset", value: p.name, onchange: () => { state.preset = p.name; } });
+    input.checked = p.name === state.preset;
+    const notes = [`Model ${p.model}`, p.separate ? "listens to the separated vocals" : "listens to the full mix"];
+    if (!p.installed) notes.push(`first run downloads ${p.download_mb} MB`);
+    return h("label", {}, input, h("span", {}, h("b", {}, p.name === "fast" ? "Fast" : "Accurate"), notes.join(", ")));
+  }));
 }
 
 // ------------------------------------------------------------------ editing
@@ -185,16 +244,18 @@ function setTimeline(tl) {
   state.edited = new Set();
   state.editedWords = new Set();
   setDirty(false);
-  $("editor").hidden = false;
-  $("export-box").hidden = false;
   $("out-dir").textContent = state.outDir || "";
+  $("written").replaceChildren();
+  $("song").textContent = tl.meta?.title || state.stem || tl.audio.file;
+  $("sheet-note").textContent = `${tl.meta?.artist ? `${tl.meta.artist} · ` : ""}${tl.lines.length} lines · mean confidence ${meanConf(tl).toFixed(2)}`;
   renderLines();
-  draw();
+  $("sheet").scrollTop = 0;
+  showView("sheet");
 }
 
 function setDirty(d) {
   state.dirty = d;
-  $("saved").textContent = d ? "unsaved" : "";
+  $("saved").textContent = d ? "Unsaved edits" : "";
   $("undo").disabled = !state.undo.length;
   $("redo").disabled = !state.redo.length;
 }
@@ -351,7 +412,7 @@ function selectWord(i, k, seek) {
 
 function setWordMode(on) {
   state.wordMode = on;
-  $("word-mode").checked = on;
+  $("word-mode").setAttribute("aria-pressed", String(on));
   renderWords();
   draw();
 }
@@ -391,15 +452,26 @@ function endHere() {
   edit(() => setLine(state.sel, l.start_ms, t));
 }
 
-function nudge(deltaMs, whole) {
+// Move the selected line or word by `deltaMs`: its "start", its "end" or the "whole" of it.
+function nudge(deltaMs, what) {
   const l = state.tl.lines[state.sel];
   if (!l) return;
-  if (wordEditing()) {
-    const w = selWords()[state.word];
-    edit(() => setWord(state.sel, state.word, w.start_ms + deltaMs, whole ? w.end_ms + deltaMs : w.end_ms));
-    return;
+  const word = wordEditing() ? selWords()[state.word] : null;
+  const s = word || l;
+  const start = s.start_ms + (what === "end" ? 0 : deltaMs);
+  let end = s.end_ms + (what === "start" ? 0 : deltaMs);
+  if (what === "end") {
+    // The end stops at the shortest length, the next word and the end of the song; then there is nothing to undo.
+    const next = word && selWords()[state.word + 1];
+    const max = next ? next.start_ms : durationMs() || Infinity;
+    end = Math.max(start + MIN_LINE_MS, Math.min(end, Math.max(max, s.end_ms)));
+    if (end === s.end_ms) return;
   }
-  edit(() => setLine(state.sel, l.start_ms + deltaMs, whole ? l.end_ms + deltaMs : l.end_ms));
+  edit(() => (word ? setWord(state.sel, state.word, start, end) : setLine(state.sel, start, end)));
+  if (player.paused) {
+    ensureVisible(what === "end" ? s.end_ms : s.start_ms);
+    draw();
+  }
 }
 
 function select(i, seek) {
@@ -407,7 +479,7 @@ function select(i, seek) {
   const sel = Math.max(0, Math.min(i, n - 1));
   if (sel !== state.sel) state.word = 0;
   state.sel = sel;
-  const rows = $("lines").tBodies[0]?.rows || [];
+  const rows = $("lines").children;
   for (const r of rows) r.classList.toggle("sel", Number(r.dataset.i) === state.sel);
   rows[state.sel]?.scrollIntoView({ block: "nearest" });
   if (seek) {
@@ -418,12 +490,21 @@ function select(i, seek) {
   draw();
 }
 
-// ------------------------------------------------------------------ line table
+// The next line to check after the selected one, starting over at the end.
+function nextReview() {
+  const n = state.tl.lines.length;
+  for (let d = 1; d <= n; d++) {
+    const i = (state.sel + d) % n;
+    if (needsReview(i)) return select(i, true);
+  }
+}
+
+// ------------------------------------------------------------------ lyric sheet
 
 function renderLines() {
   const lines = state.tl.lines;
   const timeInput = (i, key) => {
-    const inp = h("input", { type: "text", value: fmtMs(lines[i][key]) });
+    const inp = h("input", { type: "text", value: fmtMs(lines[i][key]), "aria-label": `Line ${i + 1} ${key === "start_ms" ? "start" : "end"}` });
     inp.addEventListener("click", (e) => e.stopPropagation());
     inp.addEventListener("change", () => {
       const v = parseMs(inp.value);
@@ -448,54 +529,61 @@ function renderLines() {
     return inp;
   };
   const rows = lines.map((l, i) => {
-    const conf = h("td", { class: "conf", title: state.edited.has(i) ? "edited by hand" : "aligner confidence" },
-      state.edited.has(i) ? `${l.confidence.toFixed(2)} ✓` : l.confidence.toFixed(2));
-    if (state.edited.has(i)) conf.classList.add("manual");
-    else if (l.confidence < REVIEW_BELOW) conf.classList.add("low");
-    const text = l.singer ? `[${l.singer}] ${l.text}` : l.text;
-    const tr = h("tr", { "data-i": String(i) },
-      h("td", { class: "muted" }, String(i + 1)),
-      h("td", {}, timeInput(i, "start_ms")),
-      h("td", {}, timeInput(i, "end_ms")),
-      conf,
-      h("td", { class: "text" }, text));
-    tr.addEventListener("click", () => select(i, true));
-    if (i === state.sel) tr.classList.add("sel");
-    return tr;
+    const byHand = state.edited.has(i), low = needsReview(i);
+    const conf = h("span", { class: "conf", title: byHand ? "edited by hand" : "aligner confidence" },
+      `${low ? "Check " : ""}${l.confidence.toFixed(2)}${byHand ? " ✓" : ""}`);
+    const text = h("span", { class: "text" }, ...(l.singer ? [h("span", { class: "singer" }, l.singer)] : []),
+      h("span", { class: "lyric" }, ...lineSpans(l)));
+    const li = h("li", { "data-i": String(i) },
+      h("span", { class: "times" }, timeInput(i, "start_ms"), timeInput(i, "end_ms")), text, conf);
+    li.classList.toggle("stanza", i > 0 && l.stanza !== lines[i - 1].stanza);
+    li.classList.toggle("low", low);
+    li.classList.toggle("manual", byHand);
+    li.classList.toggle("sel", i === state.sel);
+    li.addEventListener("click", (e) => {
+      const k = e.target.closest(".w")?.dataset.k;
+      if (state.wordMode && k !== undefined) selectWord(i, Number(k), true);
+      else select(i, true);
+    });
+    return li;
   });
+  $("lines").replaceChildren(...rows);
   const review = lines.filter((_, i) => needsReview(i)).length;
-  $("lines").replaceChildren(
-    h("thead", {}, h("tr", {}, ...["#", "Start", "End", "Conf.", `Lyrics (${lines.length} lines, ${review} to review)`].map((t) => h("th", {}, t)))),
-    h("tbody", {}, ...rows),
-  );
+  $("next-review").disabled = !review;
+  $("next-review").textContent = review ? `Next of ${review} to check` : "Nothing left to check";
+  lastNow = -2; // the rows are new
   renderWords();
   updateNow();
 }
 
-// Words of the selected line, one button each (word mode only).
+// Word mode: show the words of the selected line as blocks, and the times of the selected word.
 function renderWords() {
-  $("words").hidden = !state.wordMode || !state.tl;
-  if ($("words").hidden) return;
-  const ws = selWords();
-  if (!ws.length) {
-    $("words").replaceChildren(h("span", { class: "muted small" }, "This line has no word times. Align the song again to get them; keys edit the line."));
-    return;
+  for (const li of $("lines").querySelectorAll(".words")) {
+    li.classList.remove("words");
+    for (const el of li.querySelectorAll(".w")) {
+      el.className = "w";
+      el.removeAttribute("title");
+    }
   }
-  const chips = ws.map((w, k) => {
-    const byHand = state.editedWords.has(`${state.sel}:${k}`);
-    const b = h("button", {
-      class: "chip", tabindex: "-1", "aria-pressed": String(k === state.word),
-      title: `${fmtMs(w.start_ms)} – ${fmtMs(w.end_ms)} · ${byHand ? "edited by hand" : `confidence ${w.confidence.toFixed(2)}`}`,
-      // Keep the focus off the button, or Space would press it instead of playing.
-      onmousedown: (e) => e.preventDefault(),
-      onclick: () => selectWord(state.sel, k, true),
-    }, w.text);
-    if (byHand) b.classList.add("manual");
-    else if (w.confidence < REVIEW_BELOW) b.classList.add("low");
-    return b;
-  });
+  const info = $("word-info");
+  info.hidden = !state.wordMode || !state.tl;
+  if (info.hidden) return;
+  const ws = selWords();
   const w = ws[state.word];
-  $("words").replaceChildren(...chips, h("span", { class: "muted small" }, w ? `${fmtMs(w.start_ms)} – ${fmtMs(w.end_ms)}` : ""));
+  info.textContent = w ? `${fmtMs(w.start_ms)} – ${fmtMs(w.end_ms)}` : "No word times in this line";
+  info.title = w ? "Selected word" : "Align the song again to get word times. Until then the keys edit the line.";
+  if (!ws.length) return;
+  const li = $("lines").children[state.sel];
+  li.classList.add("words");
+  for (const el of li.querySelectorAll(".w")) {
+    const k = Number(el.dataset.k), word = ws[k];
+    const byHand = state.editedWords.has(`${state.sel}:${k}`);
+    el.classList.add("edit");
+    el.classList.toggle("hand", byHand);
+    el.classList.toggle("doubt", !byHand && word.confidence < REVIEW_BELOW);
+    el.classList.toggle("picked", k === state.word);
+    el.title = `${fmtMs(word.start_ms)} – ${fmtMs(word.end_ms)} · ${byHand ? "edited by hand" : `confidence ${word.confidence.toFixed(2)}`}`;
+  }
 }
 
 function currentLine(t) {
@@ -514,52 +602,40 @@ function updateNow() {
   const t = nowMs();
   const i = currentLine(t);
   const lines = state.tl.lines;
-  const rows = $("lines").tBodies[0]?.rows || [];
+  const rows = $("lines").children;
   if (i !== lastNow) {
     rows[lastNow]?.classList.remove("now");
     rows[i]?.classList.add("now");
     if (i >= 0 && !player.paused) rows[i]?.scrollIntoView({ block: "nearest" });
     lastNow = i;
   }
-  const l = lines[i];
-  const kNow = $("k-now");
-  if (!l || t > l.end_ms + 1500) {
-    kNow.replaceChildren(l && lines[i + 1] ? "…" : "");
-  } else if (l.words && l.words.length) {
-    // Words split the line text; keep the original spacing by locating each word in order.
-    kNow.replaceChildren(...karaokeSpans(l, t));
-  } else {
-    const p = Math.max(0, Math.min(1, (t - l.start_ms) / Math.max(1, l.end_ms - l.start_ms)));
-    kNow.replaceChildren(wordSpan(l.text, p));
+  if (i >= 0) {
+    const l = lines[i];
+    for (const el of rows[i].querySelectorAll(".w")) {
+      const s = el.dataset.k === undefined ? l : l.words[Number(el.dataset.k)];
+      const p = Math.max(0, Math.min(1, (t - s.start_ms) / Math.max(1, s.end_ms - s.start_ms)));
+      el.style.setProperty("--p", `${(p * 100).toFixed(1)}%`);
+    }
   }
-  $("k-next").textContent = lines[i + 1] ? lines[i + 1].text : "";
-  $("clock").textContent = `${fmtMs(t)} / ${fmtMs(durationMs())}`;
+  $("clock").textContent = fmtMs(t);
+  $("total").textContent = `/ ${fmtMs(durationMs())}`;
 }
 
-function wordSpan(text, p) {
-  const s = h("span", { class: "word" }, text);
-  if (p >= 1) s.classList.add("sung");
-  else if (p > 0) {
-    s.style.backgroundImage = "linear-gradient(90deg, var(--accent), var(--accent))";
-    s.style.backgroundSize = `${(p * 100).toFixed(1)}% 3px`;
-    s.style.backgroundPosition = "0 100%";
-  }
-  return s;
-}
-
-function karaokeSpans(l, t) {
+// The line text as one span per word (data-k: its index), or a single span without word times.
+// Words split the line text; the original spacing is kept by locating each word in order.
+function lineSpans(l) {
+  if (!l.words?.length) return [h("span", { class: "w" }, l.text)];
   const out = [];
   let pos = 0;
   let found = true;
-  for (const w of l.words) {
+  l.words.forEach((w, k) => {
     const at = found ? l.text.indexOf(w.text, pos) : -1;
     if (at < 0) found = false;
     if (at > pos) out.push(l.text.slice(pos, at));
     else if (!found && out.length) out.push(" ");
-    const p = (t - w.start_ms) / Math.max(1, w.end_ms - w.start_ms);
-    out.push(wordSpan(w.text, Math.max(0, Math.min(1, p))));
+    out.push(h("span", { class: "w", "data-k": String(k) }, w.text));
     if (at >= 0) pos = at + w.text.length;
-  }
+  });
   if (found && pos < l.text.length) out.push(l.text.slice(pos));
   return out;
 }
@@ -579,12 +655,14 @@ function fitCanvas(c) {
   return dpr;
 }
 
-function drawPeaks(ctx, w, hh, t0, t1) {
+// Peaks between the heights `top` and `bottom`.
+function drawPeaks(ctx, w, top, bottom, t0, t1) {
   const p = state.peaks;
   if (!p || !p.duration_ms) return;
   const n = p.max.length;
-  ctx.fillStyle = css("--wave");
-  const mid = hh / 2;
+  ctx.fillStyle = css("--dock-ink");
+  ctx.globalAlpha = 0.6;
+  const half = (bottom - top) / 2, mid = top + half;
   for (let x = 0; x < w; x++) {
     const a = Math.floor(((t0 + ((t1 - t0) * x) / w) / p.duration_ms) * n);
     const b = Math.max(a + 1, Math.floor(((t0 + ((t1 - t0) * (x + 1)) / w) / p.duration_ms) * n));
@@ -594,8 +672,9 @@ function drawPeaks(ctx, w, hh, t0, t1) {
       if (p.min[k] < lo) lo = p.min[k];
       if (p.max[k] > hi) hi = p.max[k];
     }
-    ctx.fillRect(x, mid - hi * mid * 0.95, 1, Math.max(1, (hi - lo) * mid * 0.95));
+    ctx.fillRect(x, mid - hi * half * 0.95, 1, Math.max(1, (hi - lo) * half * 0.95));
   }
+  ctx.globalAlpha = 1;
 }
 
 function draw() {
@@ -603,6 +682,19 @@ function draw() {
   drawOverview();
 }
 
+const canvasFont = (px, weight) => `${weight} ${px}px ${css("--font")}`;
+
+// Text inside [x0, x1], cut at the edge.
+function clipText(ctx, text, x0, x1, y, pad) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, 0, Math.max(0, x1 - x0 - pad / 2), ctx.canvas.height);
+  ctx.clip();
+  ctx.fillText(text, Math.max(x0, 0) + pad, y);
+  ctx.restore();
+}
+
+// From the top: a tab with the text of each line, the waveform, the words being edited, the seconds.
 function drawWave() {
   const c = $("wave");
   if (c.offsetParent === null) return;
@@ -611,74 +703,81 @@ function drawWave() {
   const w = c.width, hh = c.height;
   const t0 = state.view0, t1 = t0 + spanMs();
   const X = (t) => ((t - t0) / (t1 - t0)) * w;
+  const ink = css("--dock-ink"), mark = css("--dock-mark"), onMark = css("--dock-on-mark"), dock = css("--dock");
+  const tab = 26 * dpr, foot = hh - 20 * dpr, wordH = 24 * dpr;
   ctx.clearRect(0, 0, w, hh);
-  const accent = css("--accent"), bad = css("--bad"), fg = css("--fg");
-  if (state.tl) {
-    state.tl.lines.forEach((l, i) => {
-      if (l.end_ms < t0 || l.start_ms > t1) return;
-      const x0 = X(l.start_ms), x1 = X(l.end_ms);
-      const low = needsReview(i);
-      ctx.globalAlpha = i === state.sel ? 0.28 : 0.12;
-      ctx.fillStyle = low ? bad : accent;
-      ctx.fillRect(x0, 0, x1 - x0, hh);
-      ctx.globalAlpha = 0.5;
-      const editing = i === state.sel && wordEditing();
-      (l.words || []).forEach((wd, k) => {
-        const xw = X(wd.start_ms), xe = X(wd.end_ms);
-        if (!editing) {
-          ctx.fillRect(xw, hh - 10 * dpr, 1, 10 * dpr);
-          return;
-        }
-        if (k === state.word) {
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(xw, 0, xe - xw, hh);
-        }
-        ctx.globalAlpha = 0.9;
-        ctx.fillRect(xw - dpr / 2, 0, dpr, hh);
-        ctx.globalAlpha = 0.5;
-        ctx.fillRect(xe - dpr / 2, hh / 2, dpr, hh / 2);
-      });
+  const lines = state.tl ? state.tl.lines : [];
+  ctx.font = canvasFont(13 * dpr, 600);
+  lines.forEach((l, i) => {
+    if (l.end_ms < t0 || l.start_ms > t1) return;
+    const x0 = X(l.start_ms), x1 = X(l.end_ms);
+    const low = needsReview(i), sel = i === state.sel;
+    ctx.fillStyle = low ? mark : ink;
+    ctx.globalAlpha = sel ? 0.26 : 0.1;
+    ctx.fillRect(x0, tab, x1 - x0, foot - tab);
+    ctx.globalAlpha = sel || low ? 1 : 0.24;
+    ctx.fillRect(x0, 0, x1 - x0, tab);
+    ctx.globalAlpha = 1;
+    ctx.fillRect(x0 - dpr, 0, 2 * dpr, foot);
+    ctx.globalAlpha = 0.6;
+    ctx.fillRect(x1 - dpr / 2, 0, dpr, foot);
+    if (!(sel && wordEditing())) {
+      for (const wd of l.words || []) ctx.fillRect(X(wd.start_ms), foot - 9 * dpr, dpr, 9 * dpr);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = low ? onMark : sel ? dock : ink;
+    clipText(ctx, l.text, x0, x1, 18 * dpr, 8 * dpr);
+  });
+  const editing = wordEditing();
+  drawPeaks(ctx, w, tab, editing ? foot - wordH : foot, t0, t1);
+  if (editing) {
+    selWords().forEach((wd, k) => {
+      const xw = X(wd.start_ms), xe = X(wd.end_ms), picked = k === state.word;
+      ctx.fillStyle = ink;
+      if (picked) {
+        ctx.globalAlpha = 0.3;
+        ctx.fillRect(xw, tab, xe - xw, foot - tab);
+      }
+      ctx.globalAlpha = picked ? 1 : 0.28;
+      ctx.fillRect(xw, foot - wordH, xe - xw, wordH);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = low ? bad : accent;
-      ctx.fillRect(x0 - dpr, 0, 2 * dpr, hh);
-      ctx.globalAlpha = 0.6;
-      ctx.fillRect(x1 - dpr / 2, 0, dpr, hh);
-      ctx.globalAlpha = 1;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, 0, Math.max(0, x1 - x0), hh);
-      ctx.clip();
-      ctx.fillStyle = fg;
-      ctx.font = `${12 * dpr}px system-ui, sans-serif`;
-      ctx.fillText(`${i + 1}. ${l.text}`, x0 + 5 * dpr, 15 * dpr);
-      ctx.restore();
+      ctx.fillRect(xw - dpr / 2, tab, dpr, foot - tab);
+      ctx.fillRect(xe - dpr / 2, foot - wordH, dpr, wordH);
+      ctx.fillStyle = picked ? dock : ink;
+      clipText(ctx, wd.text, xw, xe, foot - 7 * dpr, 6 * dpr);
     });
   }
-  drawPeaks(ctx, w, hh, t0, t1);
-  if (wordEditing()) {
-    ctx.fillStyle = fg;
-    ctx.font = `${12 * dpr}px system-ui, sans-serif`;
-    for (const wd of selWords()) {
-      const xw = X(wd.start_ms), xe = X(wd.end_ms);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(xw, 0, Math.max(0, xe - xw), hh);
-      ctx.clip();
-      ctx.fillText(wd.text, xw + 4 * dpr, hh - 22 * dpr);
-      ctx.restore();
-    }
-  }
   // time ticks every second
-  ctx.fillStyle = css("--muted");
-  ctx.font = `${10 * dpr}px system-ui, sans-serif`;
+  ctx.fillStyle = ink;
+  ctx.font = canvasFont(11 * dpr, 500);
   for (let s = Math.ceil(t0 / 1000); s * 1000 <= t1; s++) {
     const x = X(s * 1000);
-    ctx.fillRect(x, hh - 4 * dpr, 1, 4 * dpr);
-    if (s % (spanMs() > 20000 ? 5 : 1) === 0) ctx.fillText(fmtMs(s * 1000).slice(0, 5), x + 2 * dpr, hh - 6 * dpr);
+    ctx.fillRect(x, foot, dpr, 5 * dpr);
+    if (s % (spanMs() > 20000 ? 5 : 1) === 0) ctx.fillText(fmtMs(s * 1000).slice(0, 5), x + 4 * dpr, hh - 6 * dpr);
   }
+  if (state.drag?.snap != null) {
+    const x = X(state.drag.snap);
+    ctx.save();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 3 * dpr;
+    ctx.setLineDash([4 * dpr, 3 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(x, tab);
+    ctx.lineTo(x, foot);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // playhead
   const px = X(nowMs());
-  ctx.fillStyle = fg;
-  ctx.fillRect(px - dpr / 2, 0, dpr, hh);
+  ctx.fillStyle = ink;
+  // Thicker while a dragged edge is stuck to it.
+  const bar = state.drag?.snap != null && state.drag.snap === snapPlayhead() ? 5 * dpr : 2 * dpr;
+  ctx.fillRect(px - bar / 2, 0, bar, hh);
+  ctx.beginPath();
+  ctx.moveTo(px - 7 * dpr, hh);
+  ctx.lineTo(px + 7 * dpr, hh);
+  ctx.lineTo(px, hh - 10 * dpr);
+  ctx.fill();
 }
 
 function drawOverview() {
@@ -688,20 +787,20 @@ function drawOverview() {
   const ctx = c.getContext("2d");
   const w = c.width, hh = c.height;
   const d = durationMs() || 1;
+  const ink = css("--dock-ink"), mark = css("--dock-mark");
   ctx.clearRect(0, 0, w, hh);
-  drawPeaks(ctx, w, hh, 0, d);
-  if (state.tl) {
-    for (const [i, l] of state.tl.lines.entries()) {
-      ctx.fillStyle = needsReview(i) ? css("--bad") : css("--accent");
-      ctx.fillRect((l.start_ms / d) * w, 0, dpr, hh * 0.35);
-    }
-  }
-  ctx.globalAlpha = 0.15;
-  ctx.fillStyle = css("--accent");
+  ctx.globalAlpha = 0.22;
+  ctx.fillStyle = ink;
   ctx.fillRect((state.view0 / d) * w, 0, (spanMs() / d) * w, hh);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = css("--fg");
-  ctx.fillRect((nowMs() / d) * w, 0, dpr, hh);
+  drawPeaks(ctx, w, 6 * dpr, hh, 0, d);
+  // Only lines to check are marked: the rest are in the waveform below.
+  ctx.fillStyle = mark;
+  (state.tl ? state.tl.lines : []).forEach((l, i) => {
+    if (needsReview(i)) ctx.fillRect((l.start_ms / d) * w, 0, Math.max(3 * dpr, ((l.end_ms - l.start_ms) / d) * w), 6 * dpr);
+  });
+  ctx.fillStyle = ink;
+  ctx.fillRect((nowMs() / d) * w - dpr, 0, 2 * dpr, hh);
 }
 
 function ensureVisible(t) {
@@ -725,10 +824,16 @@ function edgeAt(e) {
   const spans = editing ? selWords() : state.tl.lines;
   spans.forEach((l, j) => {
     for (const edge of ["start_ms", "end_ms"]) {
-      const d = Math.abs(l[edge] - t) * pxPerMs;
-      // Prefer starts: they are what users fix most.
+      const time = l[edge];
+      const d = Math.abs(time - t) * pxPerMs;
+      if (d > EDGE_PX) continue;
+      // Prefer starts, except at a shared line boundary: grab the edge on the pointer's side.
       const score = d - (edge === "start_ms" ? 0.5 : 0);
-      if (d <= EDGE_PX && (!best || score < best.score)) best = { i: editing ? state.sel : j, k: editing ? j : null, edge, score };
+      const shared = !editing && best && best.i !== j && best.time === time && best.edge !== edge;
+      const preferred = t < time ? "end_ms" : "start_ms";
+      if (shared ? edge === preferred : !best || score < best.score) {
+        best = { i: editing ? state.sel : j, k: editing ? j : null, edge, score, time };
+      }
     }
   });
   return best;
@@ -747,20 +852,42 @@ function dragWord({ i, k, edge }, t) {
   }
 }
 
+// The playhead as a place for a dragged edge to snap to; not while it is moving.
+const snapPlayhead = () => (player.paused ? Math.round(nowMs()) : null);
+
+function dragLine(drag, t, snapMs) {
+  const { i, edge } = drag;
+  const lines = state.tl.lines, l = lines[i];
+  const start = edge === "start_ms";
+  const dur = durationMs() || Infinity;
+  const neighbour = start ? lines[i - 1]?.end_ms : lines[i + 1]?.start_ms;
+  const min = start ? 0 : l.start_ms + MIN_LINE_MS;
+  const max = start ? Math.min(l.end_ms, dur) - MIN_LINE_MS : dur;
+  // The nearest of the neighbour and the playhead; the neighbour when both are equally near.
+  drag.snap = [neighbour, snapPlayhead()]
+    .filter((s) => s != null && s >= min && s <= max && Math.abs(s - t) <= snapMs)
+    .sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0] ?? null;
+  t = Math.max(min, Math.min(drag.snap ?? t, max));
+  if (start) setLine(i, t, l.end_ms);
+  else setLine(i, l.start_ms, t);
+}
+
 function setupWave() {
   const c = $("wave");
   c.addEventListener("pointermove", (e) => {
     if (state.drag) {
-      const l = state.tl.lines[state.drag.i];
       const t = waveTime(e);
+      const snapMs = (SNAP_PX / c.getBoundingClientRect().width) * spanMs();
       if (state.drag.k !== null) {
-        dragWord(state.drag, t);
+        const head = snapPlayhead();
+        const near = head !== null && Math.abs(head - t) <= snapMs;
+        dragWord(state.drag, near ? head : t);
+        // Words stop at their neighbours, so the edge may not have reached the playhead.
+        state.drag.snap = near && selWords()[state.drag.k][state.drag.edge] === head ? head : null;
         renderWords();
-        draw();
-        return;
+      } else {
+        dragLine(state.drag, t, snapMs);
       }
-      if (state.drag.edge === "start_ms") setLine(state.drag.i, Math.min(t, l.end_ms - MIN_LINE_MS), l.end_ms);
-      else setLine(state.drag.i, l.start_ms, Math.max(t, l.start_ms + MIN_LINE_MS));
       draw();
       return;
     }
@@ -814,7 +941,7 @@ function setupWave() {
 }
 
 function tick() {
-  if (!player.paused && $("follow").checked) {
+  if (!player.paused && state.follow) {
     const t = nowMs(), span = spanMs();
     if (t > state.view0 + span * 0.85 || t < state.view0) state.view0 = Math.max(0, t - span * 0.25);
   }
@@ -835,11 +962,12 @@ async function saveJson(as) {
   await invoke("save_timeline", { path, timeline: state.tl });
   state.jsonPath = path;
   setDirty(false);
-  $("saved").textContent = `saved ${basename(path)}`;
+  $("saved").textContent = `Saved ${basename(path)}`;
 }
 
 async function doExport() {
-  showError("");
+  $("export-error").hidden = true;
+  $("written").replaceChildren();
   const formats = [...document.querySelectorAll("#formats input:checked")].map((i) => i.value);
   try {
     const written = await invoke("export", {
@@ -855,9 +983,10 @@ async function doExport() {
         overwrite: $("overwrite").checked,
       },
     });
-    $("written").replaceChildren(...written.map((p) => h("li", {}, p)));
+    $("written").replaceChildren(...written.map((p) => h("li", {}, `✓ ${basename(p)}`)));
   } catch (e) {
-    showError(String(e) + (String(e).includes("exists") ? "\nTick \"Overwrite existing files\" to replace it." : ""));
+    $("export-error").hidden = false;
+    $("export-error").textContent = (String(e) + (String(e).includes("exists") ? "\nTick \"Overwrite existing files\" to replace it." : ""));
   }
 }
 
@@ -975,7 +1104,9 @@ function onKey(e) {
     saveJson(e.shiftKey).catch((x) => showError(String(x)));
     return;
   }
-  if (typing) return;
+  if (typing || e.target.closest?.(".pop")) return;
+  // A button reached with the keyboard keeps its own keys (clicked ones lose the focus, see init).
+  if ((e.key === " " || e.key === "Enter") && e.target instanceof HTMLButtonElement) return;
   if (mod && e.key.toLowerCase() === "z") {
     e.preventDefault();
     if (e.shiftKey) restore(state.redo, state.undo);
@@ -987,8 +1118,13 @@ function onKey(e) {
     restore(state.redo, state.undo);
     return;
   }
-  if (mod) return;
   const step = e.shiftKey ? 10 : 50;
+  if (mod && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    nudge(e.key === "ArrowLeft" ? -step : step, "end");
+    return;
+  }
+  if (mod) return;
   // By position, so it also works with a Korean or Japanese input method on.
   if (e.code === "KeyW") {
     e.preventDefault();
@@ -1001,8 +1137,8 @@ function onKey(e) {
     case "]": e.preventDefault(); endHere(); break;
     case ",": if (wordEditing()) { e.preventDefault(); stepWord(-1, player.paused); } break;
     case ".": if (wordEditing()) { e.preventDefault(); stepWord(1, player.paused); } break;
-    case "ArrowLeft": e.preventDefault(); nudge(-step, e.altKey); break;
-    case "ArrowRight": e.preventDefault(); nudge(step, e.altKey); break;
+    case "ArrowLeft": e.preventDefault(); nudge(-step, e.altKey ? "whole" : "start"); break;
+    case "ArrowRight": e.preventDefault(); nudge(step, e.altKey ? "whole" : "start"); break;
     case "ArrowUp": e.preventDefault(); select(state.sel - 1, player.paused); break;
     case "ArrowDown": e.preventDefault(); select(state.sel + 1, player.paused); break;
     default: break;
@@ -1010,8 +1146,8 @@ function onKey(e) {
 }
 
 function togglePlay() {
-  if (!player.src) return;
-  if (player.paused) player.play().catch((e) => showError(`playback: ${e}`));
+  if (!state.audio) return;
+  if (player.paused) player.play();
   else player.pause();
 }
 
@@ -1028,9 +1164,23 @@ async function init() {
   fillPresets();
   $("gpu-wrap").hidden = !state.caps.gpu_build;
   $("formats").replaceChildren(...state.caps.formats.map((f) =>
-    h("label", { class: "check" }, h("input", { type: "checkbox", value: f, ...(f === "lrc" || f === "json" ? { checked: "" } : {}) }), f.toUpperCase())));
+    h("label", {}, h("input", { type: "checkbox", value: f, ...(f === "lrc" || f === "json" ? { checked: "" } : {}) }), h("span", {}, f.toUpperCase()))));
 
-  $("preset").addEventListener("change", presetNote);
+  refreshSource();
+  drawArt(ART_IDLE);
+  setupPops();
+  // After a mouse click Space and Enter must play and tap again, not press the button once more.
+  document.addEventListener("click", (e) => { if (e.detail) e.target.closest("button")?.blur(); });
+  $("to-setup").addEventListener("click", () => showView("setup"));
+  $("to-sheet").addEventListener("click", () => showView("sheet"));
+  $("error-dismiss").addEventListener("click", () => showError(""));
+  $("next-review").addEventListener("click", nextReview);
+  $("tap").addEventListener("click", tap);
+  $("end-here").addEventListener("click", endHere);
+  $("follow").addEventListener("click", () => {
+    state.follow = !state.follow;
+    $("follow").setAttribute("aria-pressed", String(state.follow));
+  });
   $("open-audio").addEventListener("click", async () => {
     const p = await pickFile("Audio", state.caps.audio_exts);
     if (p) loadPaths([p]).catch((e) => showError(String(e)));
@@ -1047,7 +1197,7 @@ async function init() {
   $("play").addEventListener("click", togglePlay);
   $("speed").addEventListener("change", () => { player.playbackRate = Number($("speed").value); });
   $("zoom").addEventListener("change", () => { ensureVisible(nowMs()); draw(); });
-  $("word-mode").addEventListener("change", (e) => { setWordMode(e.target.checked); e.target.blur(); });
+  $("word-mode").addEventListener("click", () => setWordMode(!state.wordMode));
   $("undo").addEventListener("click", () => restore(state.undo, state.redo));
   $("redo").addEventListener("click", () => restore(state.redo, state.undo));
   $("save").addEventListener("click", () => saveJson(false).catch((e) => showError(String(e))));
@@ -1070,6 +1220,9 @@ async function init() {
   player.addEventListener("loadedmetadata", () => { draw(); updateNow(); });
   document.addEventListener("keydown", onKey);
   window.addEventListener("resize", draw);
+  // The canvases take their colors and font from the page.
+  new MutationObserver(draw).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  document.fonts.ready.then(draw);
   setupWave();
 
   await listen("align://progress", (e) => {
@@ -1079,17 +1232,18 @@ async function init() {
       return;
     }
     $("bar").value = pct;
+    drawArt(pct / 100);
     $("status").textContent = `${STAGE_LABEL[stage] || stage}${detail ? ` ${detail}` : ""} ${Math.round(pct)}%`;
   });
   await listen("update://progress", (e) => {
     if (e.payload !== null) $("update-bar").value = e.payload;
   });
   initUpdates().catch(() => {}); // not awaited: it may wait for the network
-  const drop = $("drop");
-  await listen("tauri://drag-enter", () => drop.classList.add("over"));
-  await listen("tauri://drag-leave", () => drop.classList.remove("over"));
+  const hint = (on) => { $("drop-hint").hidden = !on; };
+  await listen("tauri://drag-enter", () => hint(true));
+  await listen("tauri://drag-leave", () => hint(false));
   await listen("tauri://drag-drop", (e) => {
-    drop.classList.remove("over");
+    hint(false);
     const paths = e.payload.paths || [];
     if (paths.length) loadPaths(paths).catch((x) => showError(String(x)));
   });

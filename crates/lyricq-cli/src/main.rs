@@ -156,10 +156,11 @@ struct AlignArgs {
     /// Do not pass the lyrics to the recognizer as a prompt.
     #[arg(long)]
     no_prompt: bool,
-    /// Separate the vocals before recognition [default with `--preset accurate`].
+    /// Recognize the separated vocals [default with `--preset accurate`; `fast` recognizes the full mix
+    /// and uses the vocals only for precise times].
     #[arg(long, conflicts_with = "no_separate")]
     separate: bool,
-    /// Recognize the full mix without vocal separation [default with `--preset fast`].
+    /// Never separate the vocals: faster, but line times are less precise.
     #[arg(long)]
     no_separate: bool,
     /// Use the GPU (Metal on macOS) if this build supports it. The default is the CPU.
@@ -371,17 +372,6 @@ fn preset(args: &AlignArgs) -> Result<Preset> {
         .ok_or_else(|| anyhow!("unknown preset `{}` (fast, accurate)", args.preset))
 }
 
-/// `--separate` / `--no-separate` when given, otherwise the preset's default.
-fn wants_separation(args: &AlignArgs) -> Result<bool> {
-    Ok(if args.separate {
-        true
-    } else if args.no_separate {
-        false
-    } else {
-        preset(args)?.separate()
-    })
-}
-
 /// Installed path of `info`, downloading it first when `--download` is given.
 fn model_path(info: &models::ModelInfo, args: &AlignArgs) -> Result<PathBuf> {
     match models::installed_path(info) {
@@ -396,22 +386,41 @@ fn model_path(info: &models::ModelInfo, args: &AlignArgs) -> Result<PathBuf> {
 /// The vocal separator, unless `--no-separate` is given or this build has no separation.
 #[cfg(feature = "separate")]
 fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
-    if !wants_separation(args)? {
+    if args.no_separate {
         return Ok(None);
     }
     let info = models::find_or_err(models::SEPARATION_MODEL)?;
-    let sep = lyricq_core::separate::Separator::load(&model_path(info, args)?)?;
+    let path = match model_path(info, args) {
+        Ok(p) => p,
+        // `fast` only refines its times with the vocals, so it still works without the model.
+        Err(_) if recognize_mix(args)? && !args.download => {
+            if !args.quiet {
+                eprintln!(
+                    "note: line times are less precise without the model `{}` (add --download to get it)",
+                    info.name
+                );
+            }
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let sep = lyricq_core::separate::Separator::load(&path)?;
     Ok(Some(Box::new(sep)))
 }
 
 #[cfg(not(feature = "separate"))]
 fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSeparator>>> {
-    if wants_separation(args)? && !args.quiet {
+    if !args.no_separate && !recognize_mix(args)? && !args.quiet {
         eprintln!(
             "warning: this build has no vocal separation (feature `separate`); using the full mix"
         );
     }
     Ok(None)
+}
+
+/// Whether the vocals, when separated, only refine the times (`fast` without `--separate`).
+fn recognize_mix(args: &AlignArgs) -> Result<bool> {
+    Ok(!args.separate && preset(args)?.recognize_mix())
 }
 
 /// True when this binary was built with GPU support (`--features metal`).
@@ -446,6 +455,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
         prompt: !args.no_prompt,
         offset_ms: args.offset,
         vocals_only: false,
+        recognize_mix: recognize_mix(args)?,
     };
     let out_dir = |audio: &Path| {
         args.out
