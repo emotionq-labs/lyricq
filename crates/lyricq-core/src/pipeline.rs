@@ -1,5 +1,5 @@
 //! End-to-end alignment: audio + lyrics → [`Timeline`].
-use crate::align::{self, vad::Vad, ProgressFn, RecToken, Recognizer, WordTime};
+use crate::align::{self, vad::Vad, voice::VoiceLevel, ProgressFn, RecToken, Recognizer, WordTime};
 use crate::audio::{self, Mono, Multi};
 use crate::error::{Error, Result};
 use crate::lyrics::Lyrics;
@@ -26,6 +26,9 @@ pub struct AlignOptions {
     /// The audio is an isolated vocal stem: line starts snap to nearby voice onsets.
     /// [`align_file`] sets this when it separates the vocals itself.
     pub vocals_only: bool,
+    /// With a separator: recognize the full mix and use the vocal stem only to place line starts
+    /// and ends. Better with the `small` model, which gains nothing from separated vocals.
+    pub recognize_mix: bool,
 }
 
 impl Default for AlignOptions {
@@ -36,6 +39,7 @@ impl Default for AlignOptions {
             prompt: true,
             offset_ms: 0,
             vocals_only: false,
+            recognize_mix: false,
         }
     }
 }
@@ -106,20 +110,27 @@ pub fn load_audio(
     separator: Option<&dyn VocalSeparator>,
     progress: StageProgress,
 ) -> Result<Mono> {
-    progress(Stage::Decode, 0.0);
-    let audio = audio::read_audio(audio_path)?;
-    progress(Stage::Decode, 100.0);
+    let audio = decode(audio_path, &progress)?;
     let mono = match separator {
-        Some(sep) => {
-            progress(Stage::Separate, 0.0);
-            let p = progress.clone();
-            let vocals = sep.vocals(&audio, Arc::new(move |pct| p(Stage::Separate, pct)))?;
-            progress(Stage::Separate, 100.0);
-            vocals.to_mono()
-        }
+        Some(sep) => vocal_stem(&audio, sep, progress)?,
         None => audio.to_mono(),
     };
     audio::resample(&mono, audio::MODEL_SAMPLE_RATE)
+}
+
+fn decode(path: &Path, progress: &StageProgress) -> Result<Multi> {
+    progress(Stage::Decode, 0.0);
+    let audio = audio::read_audio(path)?;
+    progress(Stage::Decode, 100.0);
+    Ok(audio)
+}
+
+fn vocal_stem(audio: &Multi, sep: &dyn VocalSeparator, progress: StageProgress) -> Result<Mono> {
+    progress(Stage::Separate, 0.0);
+    let p = progress.clone();
+    let vocals = sep.vocals(audio, Arc::new(move |pct| p(Stage::Separate, pct)))?;
+    progress(Stage::Separate, 100.0);
+    Ok(vocals.to_mono())
 }
 
 /// Decode `audio_path` (separating the vocals when a separator is given) and align `lyrics` to it.
@@ -131,23 +142,44 @@ pub fn align_file(
     opts: &AlignOptions,
     progress: StageProgress,
 ) -> Result<Timeline> {
-    let audio = load_audio(audio_path, separator, progress.clone())?;
+    let on_mix = opts.recognize_mix && separator.is_some();
+    let (audio, stem) = match separator {
+        Some(sep) if on_mix => {
+            let mix = decode(audio_path, &progress)?;
+            let stem = vocal_stem(&mix, sep, progress.clone())?;
+            let rate = audio::MODEL_SAMPLE_RATE;
+            let stem = audio::resample(&stem, rate)?;
+            (audio::resample(&mix.to_mono(), rate)?, Some(stem))
+        }
+        _ => (load_audio(audio_path, separator, progress.clone())?, None),
+    };
     let file = audio_path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
     let opts = AlignOptions {
-        vocals_only: opts.vocals_only || separator.is_some(),
+        vocals_only: !on_mix && (opts.vocals_only || separator.is_some()),
         ..opts.clone()
     };
-    let mut tl = align_audio(&audio, &file, lyrics, recognizer, &opts, progress)?;
+    let mut tl = align_audio(
+        &audio,
+        stem.as_ref(),
+        &file,
+        lyrics,
+        recognizer,
+        &opts,
+        progress,
+    )?;
     tl.engine.separation = separator.is_some();
     Ok(tl)
 }
 
-/// Align `lyrics` to already-decoded 16 kHz mono audio.
+/// Align `lyrics` to already-decoded 16 kHz mono audio. `stem` is the isolated voice of the same
+/// song, used to place line starts and ends; `audio` itself serves when it is a stem
+/// ([`AlignOptions::vocals_only`]).
 pub fn align_audio(
     audio: &Mono,
+    stem: Option<&Mono>,
     file_name: &str,
     lyrics: &Lyrics,
     recognizer: &mut dyn Recognizer,
@@ -169,6 +201,9 @@ pub fn align_audio(
     }
     let duration = audio.duration_ms();
     let vad = Vad::detect(&audio.samples, audio.sample_rate);
+    let voice = stem
+        .or(opts.vocals_only.then_some(audio))
+        .map(|s| VoiceLevel::new(&s.samples, s.sample_rate));
     // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
     // that opens with many seconds of silence, which separated vocals often do.
     let mut recognize_span =
@@ -326,6 +361,7 @@ pub fn align_audio(
         &words,
         matched,
         &vad,
+        voice.as_ref(),
         AudioInfo {
             file: file_name.to_string(),
             duration_ms: duration,
@@ -501,7 +537,9 @@ pub fn build_timeline(
         return Err(Error::Lyrics("lyrics contain no words".into()));
     }
     let matched = words.match_tokens(tokens, 0..words.text.len());
-    assemble(lyrics, &words, matched, vad, audio, engine, language, opts)
+    assemble(
+        lyrics, &words, matched, vad, None, audio, engine, language, opts,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,6 +548,7 @@ fn assemble(
     w: &Words,
     matched: Vec<Option<WordTime>>,
     vad: &Vad,
+    voice: Option<&VoiceLevel>,
     audio: AudioInfo,
     engine: EngineInfo,
     language: Option<String>,
@@ -526,6 +565,9 @@ fn assemble(
     align::tidy(&mut times, vad, duration);
     if opts.vocals_only {
         snap_line_starts(&mut times, starts_line, vad);
+    }
+    if let Some(voice) = voice {
+        place_lines(&mut times, starts_line, voice, duration);
     }
     // Sung words run into each other: within a line, close small gaps so each word lasts until
     // the next one starts (what karaoke highlighting expects).
@@ -581,14 +623,20 @@ fn assemble(
             words: out_words,
         });
     }
-    // Let each line linger briefly after its last word, without reaching the next line.
-    const TAIL_MS: u64 = 300;
+    // A short pause belongs to the line before it, so lines do not flicker off and on. Before a
+    // longer one the line ends with the voice, or briefly after its last word when there is no
+    // stem to hear the end on.
     for i in 0..lines.len() {
         let next = lines.get(i + 1).map_or(duration, |l| l.start_ms);
+        let last = i + 1 == lines.len();
         let l = &mut lines[i];
-        l.end_ms = (l.end_ms + TAIL_MS)
-            .min(next.max(l.end_ms))
-            .min(duration.max(l.end_ms));
+        if !last && next > l.end_ms && next - l.end_ms <= LINE_GAP_MS {
+            l.end_ms = next;
+        } else if voice.is_none() {
+            l.end_ms = (l.end_ms + TAIL_MS)
+                .min(next.max(l.end_ms))
+                .min(duration.max(l.end_ms));
+        }
     }
 
     let mut tl = Timeline {
@@ -606,11 +654,53 @@ fn assemble(
     Ok(tl)
 }
 
-/// Added to every timestamp so lines start when the voice does. Recognizer onsets (after the DTW
-/// correction) and energy onsets both land on the breath before a phrase: over 9 songs they
-/// precede the first voiced sound by 190-290 ms (docs/HISTORY.md, "Voice start calibration").
-/// `offset_ms = -200` restores the earlier, subtitle-style lead-in.
-pub const VOICE_START_SHIFT_MS: i64 = 200;
+/// Pauses between lines up to this length are closed.
+const LINE_GAP_MS: u64 = 2_000;
+/// How long a line stays after its last word when its end cannot be heard.
+const TAIL_MS: u64 = 300;
+
+/// Added to every timestamp so lines start when the voice does: recognizer onsets (after the DTW
+/// correction) and energy onsets both land on the breath before a phrase (docs/HISTORY.md, "Voice
+/// start calibration" and "Line timing on the vocal stem"). `offset_ms = -170` restores the
+/// earlier, subtitle-style lead-in.
+pub const VOICE_START_SHIFT_MS: i64 = 170;
+
+/// Move each line's first word to the syllable onset heard near it, and its last word's end to
+/// where the voice stops. Works on times before [`VOICE_START_SHIFT_MS`] is added.
+fn place_lines(times: &mut [WordTime], starts_line: &[bool], voice: &VoiceLevel, duration: u64) {
+    const SHIFT: u64 = VOICE_START_SHIFT_MS as u64;
+    let n = times.len();
+    for i in (0..n).filter(|&i| starts_line[i]) {
+        // Stay between the start of the word before and the start of the word after.
+        let from = i
+            .checked_sub(1)
+            .map_or(0, |p| times[p].start_ms + align::MIN_WORD_MS);
+        let to = times
+            .get(i + 1)
+            .map_or(duration, |t| t.start_ms)
+            .saturating_sub(align::MIN_WORD_MS);
+        if from >= to {
+            continue;
+        }
+        let expected = times[i].start_ms + SHIFT;
+        let Some(onset) = voice.onset_near(expected, from + SHIFT, to + SHIFT) else {
+            continue;
+        };
+        let start = onset.saturating_sub(SHIFT);
+        times[i].start_ms = start;
+        times[i].end_ms = times[i].end_ms.max(start + align::MIN_WORD_MS);
+        if i > 0 {
+            times[i - 1].end_ms = times[i - 1].end_ms.min(start);
+        }
+    }
+    for i in (0..n).filter(|&i| i + 1 == n || starts_line[i + 1]) {
+        let next = times.get(i + 1).map_or(duration, |t| t.start_ms);
+        if let Some(end) = voice.end_after(times[i].start_ms + SHIFT, next + SHIFT) {
+            let least = (times[i].start_ms + align::MIN_WORD_MS).min(next);
+            times[i].end_ms = end.saturating_sub(SHIFT).clamp(least, next.max(least));
+        }
+    }
+}
 
 /// On an isolated vocal stem, a voice onset (silence → voice) shortly before or at a line's
 /// first word is a more precise start than the recognizer's, which tends to be late. Only
@@ -731,11 +821,11 @@ mod tests {
         .unwrap();
         assert_eq!(tl.lines.len(), 2);
         // Token times plus VOICE_START_SHIFT_MS (and the 300 ms tail for the line end).
-        assert_eq!(tl.lines[0].start_ms, 1200);
-        assert_eq!(tl.lines[0].end_ms, 2700);
-        assert_eq!(tl.lines[1].start_ms, 5200);
+        assert_eq!(tl.lines[0].start_ms, 1170);
+        assert_eq!(tl.lines[0].end_ms, 2670);
+        assert_eq!(tl.lines[1].start_ms, 5170);
         assert_eq!(tl.lines[0].words[0].syllables.len(), 2);
-        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1200);
+        assert_eq!(tl.lines[0].words[0].syllables[0].start_ms, 1170);
         assert!(tl.lines[0].confidence > 0.8);
         assert_eq!(tl.level(), Level::Syllable);
     }
@@ -745,7 +835,7 @@ mod tests {
         let lyrics = parse("hello world\n", LyricsFormat::Txt, ParseOptions::default());
         let toks = [tok(" hello", 1000, 1400), tok(" world", 1500, 2000)];
         let opts = AlignOptions {
-            offset_ms: -200,
+            offset_ms: -VOICE_START_SHIFT_MS,
             ..Default::default()
         };
         let tl = build_timeline(
@@ -760,6 +850,59 @@ mod tests {
         .unwrap();
         assert!(tl.lines[0].words.is_empty());
         assert_eq!(tl.lines[0].start_ms, 1000); // the shift and the offset cancel out
+    }
+
+    #[test]
+    fn short_pauses_between_lines_are_closed() {
+        let lyrics = parse("hello\nworld\n", LyricsFormat::Txt, ParseOptions::default());
+        let line_end = |second: u64| {
+            let toks = [
+                tok(" hello", 1000, 1400),
+                tok(" world", second, second + 400),
+            ];
+            let tl = build_timeline(
+                &lyrics,
+                &toks,
+                &Vad::all_voiced(20_000),
+                audio(),
+                engine(Level::Line),
+                None,
+                &AlignOptions::default(),
+            )
+            .unwrap();
+            (tl.lines[0].end_ms, tl.lines[1].start_ms)
+        };
+        let (end, next) = line_end(3000);
+        assert_eq!(end, next);
+        let (end, next) = line_end(9000);
+        assert!(end < next, "{end} {next}");
+    }
+
+    #[test]
+    fn lines_are_placed_on_the_voice() {
+        // Voice at 1.0-2.0 s and 4.0-5.0 s; the recognizer is 150 ms late on both lines and ends
+        // the last word of each one early.
+        let samples: Vec<f32> = (0..8000)
+            .map(|i| match i {
+                1000..=1999 | 4000..=4999 => 0.5,
+                _ => 0.0,
+            })
+            .collect();
+        let voice = VoiceLevel::new(&samples, 1000);
+        let shift = VOICE_START_SHIFT_MS as u64;
+        let word = |s: u64, e: u64| WordTime {
+            start_ms: s - shift,
+            end_ms: e - shift,
+            confidence: 1.0,
+        };
+        let mut times = [word(1150, 1400), word(1500, 1700), word(4150, 4400)];
+        place_lines(&mut times, &[true, false, true], &voice, 8000);
+        let near = |got: u64, want: u64| (got + shift).abs_diff(want) <= 50;
+        assert!(near(times[0].start_ms, 1000), "{times:?}");
+        assert_eq!(times[1].start_ms, 1500 - shift); // only line starts move
+        assert!(near(times[1].end_ms, 2000), "{times:?}");
+        assert!(near(times[2].start_ms, 4000), "{times:?}");
+        assert!(near(times[2].end_ms, 5000), "{times:?}");
     }
 
     #[test]

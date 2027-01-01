@@ -10,8 +10,8 @@
 - **다국어**: 한국어, 영어, 일본어, 중국어 등 Whisper가 아는 언어와, 여러 언어가 섞인 곡을 지원합니다.
 - **CLI와 데스크톱 편집기**: 일괄 처리와 스크립트에는 CLI, 정렬한 뒤 들으면서 줄을 고칠 때는 GUI 편집기. 둘 다 `lyricq-core`를 공유합니다.
 
-> 상태: `0.2.0`. 줄은 목소리가 나는 순간에 시작합니다. 직접 들으며 맞춘 한 곡과 비교하면 `accurate`에서 줄 시작의
-> 88.7%가 0.3초 안, 96.2%가 1초 안입니다(다른 수치는 [docs/HISTORY.ko.md](docs/HISTORY.ko.md)). 자막을 조금 먼저 띄우려면
+> 상태: `0.2.0`. 줄은 목소리가 나는 순간에 시작합니다. 10곡의 정답지와 비교하면 `accurate`에서 줄 시작의
+> 78%가 0.3초 안, 97%가 1초 안입니다(다른 수치는 [docs/HISTORY.ko.md](docs/HISTORY.ko.md)). 자막을 조금 먼저 띄우려면
 > `--offset -200`을 쓰세요.
 
 ## 설치
@@ -87,7 +87,7 @@ cargo)에서 설치한 `lyricq`는 지우지 않으며, 확인을 받은 뒤에�
 ## 빠른 시작
 
 ```bash
-lyricq models download small                       # 처음 한 번: 190 MB, SHA-256 검증
+lyricq models download small mdx-vocals            # 처음 한 번: 220 MB, SHA-256 검증
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -95,7 +95,8 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 `align`·`batch`에 `--download`를 붙이면 없는 모델을 자동으로 받습니다. 가장 정확한 결과는 `--preset accurate`
-(`large-v3-turbo` + 보컬 분리, 모델 `large-v3-turbo`와 `mdx-vocals`, 574 MB + 30 MB)로 얻을 수 있습니다.
+(`large-v3-turbo`, 574 MB)로 얻을 수 있습니다. 두 프리셋 모두 `mdx-vocals`(30 MB)로 줄의 시작과 끝을 목소리에 맞춥니다.
+이 모델이 없어도 `fast`는 동작하지만 시각이 덜 정밀합니다.
 
 ## 명령
 
@@ -114,9 +115,9 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `--level` | `line` | `line`, `word`, `syllable`(한국어 음절, 일본어 모라) |
 | `-f, --format` | `lrc` | 쉼표로 구분: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | 음원 옆 `lyrics/` | 출력 폴더. 원본 파일은 절대 바꾸지 않음 |
-| `--preset` | `fast` | `fast` = 믹스 그대로 `small` 모델, `accurate` = 분리한 보컬에 `large-v3-turbo` |
+| `--preset` | `fast` | `fast` = 믹스를 듣는 `small` 모델, `accurate` = 분리한 보컬을 듣는 `large-v3-turbo`. 줄 위치는 둘 다 분리한 보컬로 맞춤 |
 | `--model` | — | `lyricq models list`의 인식 모델 직접 지정(`--preset`보다 우선) |
-| `--separate` / `--no-separate` | 프리셋에 따름 | 보컬 분리를 강제로 켜거나 끔(기본: `fast`는 끔, `accurate`는 켬) |
+| `--separate` / `--no-separate` | 프리셋에 따름 | `--separate`: `fast`도 분리한 보컬로 인식. `--no-separate`: 분리하지 않음(빠르지만 시각이 덜 정밀함) |
 | `--parts` | 끔 | 가수 표기와 백킹 보컬 유지(아래 참고) |
 | `--frames` / `--fps` | 끔 / `30` | CSV에 `start_frame,end_frame`(`MM:SS.FF`) 추가 |
 | `--offset` | `0` | 전체 시각 이동(ms, 음수 = 앞으로) |
@@ -168,10 +169,10 @@ start_time,end_time,start_frame,end_frame,lyrics
 
 ## 동작 방식
 
-디코딩 → 보컬 분리(KUIELab MDX-Net, ONNX, tract로 순수 Rust 실행, `accurate` 프리셋 또는 `--separate`) → 16 kHz mono →
+디코딩 → 보컬 분리(KUIELab MDX-Net, ONNX, tract로 순수 Rust 실행, `fast`의 인식은 믹스 그대로) → 16 kHz mono →
 가사를 프롬프트로 준 Whisper(whisper.cpp) 인식과 DTW 토큰 타임스탬프 → 정규화한 인식 결과와
 정규화한 가사(한글은 자모로 분해, 가타카나는 히라가나로)를 글자 단위로 semi-global 정렬 → 동떨어진 매칭 제거와,
-매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간, 보컬 트랙에서는 줄 시작을 목소리 시작점에 맞춤 → JSON → 다른 포맷.
+매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간, 보컬 트랙에서 목소리가 시작하고 멈추는 곳으로 줄의 시작과 끝을 옮김 → JSON → 다른 포맷.
 자세한 내용과 실측 결과: [docs/HISTORY.ko.md](docs/HISTORY.ko.md).
 
 ## 기여와 라이선스

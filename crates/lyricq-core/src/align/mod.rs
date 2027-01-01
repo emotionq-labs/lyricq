@@ -8,6 +8,7 @@
 //! Words without a match are interpolated between their matched neighbours ([`fill_gaps`]),
 //! weighted by character count and kept inside voiced regions.
 pub mod vad;
+pub mod voice;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 

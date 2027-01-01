@@ -226,7 +226,7 @@ function fillPresets() {
   $("presets").replaceChildren(...state.caps.presets.map((p) => {
     const input = h("input", { type: "radio", name: "preset", value: p.name, onchange: () => { state.preset = p.name; } });
     input.checked = p.name === state.preset;
-    const notes = [`Model ${p.model}`, p.separate ? "vocal separation on" : "full mix"];
+    const notes = [`Model ${p.model}`, p.separate ? "listens to the separated vocals" : "listens to the full mix"];
     if (!p.installed) notes.push(`first run downloads ${p.download_mb} MB`);
     return h("label", {}, input, h("span", {}, h("b", {}, p.name === "fast" ? "Fast" : "Accurate"), notes.join(", ")));
   }));

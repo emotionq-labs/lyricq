@@ -14,12 +14,15 @@ into `HISTORY.md` and deleting it here, in the same pull request.
   off in highly repetitive sections.
 - **2026-12-21:** every time moved +200 ms so lines start on the voice (*Don't Skip Me*: median error 0.21 → 0.06 s). The
   figures above predate it; the older references start lines before the voice and need re-timing to the same rule.
+- **2027-01-01:** line starts and ends now use the vocal stem in both presets (ten songs: ≤0.3 s 77-78 %, median error
+  0.12 s). Next: lines the recognizer puts seconds away, e.g. *기억을 세탁하는 밤* around 2:00 (`accurate`) and its first
+  lines (`fast` on the CPU).
 - **Tried and dropped** (numbers in `HISTORY.md`): energy-rise snapping, spectral-flux snapping,
   whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
   re-alignment in a short window.
 - **Status:** plateau with the whisper backend (analysis in `HISTORY.md`: misses are spread just outside ±0.3 s and
   mostly high-confidence). Paused until the CTC backend exists.
-- **Remaining ideas:** voice onset on the vocal stem combined with recognizer confidence; a CTC aligner (Later) whose
+- **Remaining ideas:** a CTC aligner (Later) whose
   frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
 - **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
@@ -29,8 +32,8 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Done when:** a word-level reference exists for at least one song and word MAE is reported.
 
 ### R3. Benchmark set and harness
-- Exists: `scripts/bench.py` + 8 reference songs (owner's, outside the repo). Still to do: Japanese songs, a reference
-  for *Don't Skip Me*, JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
+- Exists: `scripts/bench.py` + 10 reference songs (owner's, outside the repo). Still to do: Japanese songs,
+  JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
   (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
   instrumental breaks: +40 % time with `fast`; packing gaps into one buffer loses accuracy; skipping unvoiced gaps
   works only on the vocal stem — the full mix needs a vocal-presence detector that ignores the band).
