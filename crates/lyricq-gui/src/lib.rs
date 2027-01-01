@@ -67,6 +67,15 @@ async fn peaks(path: PathBuf, buckets: usize) -> Result<Peaks, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Raw bytes (see [`ops::pcm`]), not JSON: a song is tens of megabytes.
+#[tauri::command]
+async fn pcm(path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || ops::pcm(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
+}
+
 #[tauri::command]
 async fn align(
     app: AppHandle,
@@ -183,6 +192,7 @@ pub fn run() {
             source,
             kind,
             peaks,
+            pcm,
             align,
             locate_audio,
             load_timeline,

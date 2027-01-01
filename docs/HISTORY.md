@@ -17,6 +17,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | 0.1.0 | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
 | 2026-12-21 | 0.1.0 | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
 | 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
+| 2027-01-01 | — | GUI redesign: the lyric sheet |
 
 ## Architecture
 
@@ -34,8 +35,8 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
 crates/lyricq-cli    main.rs      align, batch, convert, models
 crates/lyricq-gui    src/ops.rs   GUI operations without Tauri types (models + download, cached Engine, peaks,
                                   load/save JSON, export); src/lib.rs wires them as Tauri commands
-                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); audio plays through the asset
-                                  protocol
+                     ui/          plain HTML/JS/CSS editor (theme.js from MasterQ); player.js plays
+                                  the decoded song (`pcm` command) with Web Audio
 examples/m0.rs           one configuration on one song (debug env: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
                          LYRICQ_WHISPER_LOG)
 scripts/eval_lines.py    line-start accuracy of one timeline against a reference CSV (pairs lines by text)
@@ -126,8 +127,29 @@ and inverted with window-square normalization. Chunks run on all cores (one trac
   Over 9 songs accuracy is unchanged (≤0.3 s: `fast` 70.4 → 69.9 %, `accurate` 73.9 → 73.6 %); *Works On My Machine*
   lost 3-4 lines, its recognizer prompt having changed, and *맨발* gained. The point is clean output, not accuracy.
 
+### GUI design (2027-01-01)
+
+- **Deliberately unlike MasterQ** (owner's request). MasterQ is an instrument panel: navy and mint, three panes of meters
+  and settings. LyricQ is a lyric sheet being proofread: large words on plain paper, and one blue dock (the logo's color, in
+  both themes) for everything about time.
+- **Yellow means "check this" in the editor**, in the sheet, the overview and the waveform; it goes away once the line is
+  edited. Do not use it for other states there. The start view also uses it, for progress.
+- **The sheet is the karaoke view, the line table and the word list in one.** Line spans are built once per render and only
+  a CSS variable changes during playback, so words stay clickable while the song runs.
+- **Two views** (start, sheet) instead of one long page, so the dock never scrolls away; rare settings are in panels.
+- Figtree (OFL, Latin only, 19 KB) is bundled; Korean and Japanese use the system font to keep the app small.
+
 ### GUI editor decisions
 
+- **Playback uses Web Audio, not `<audio>`** (2027-01-01). Measured in macOS WebKit: after `play()` the element's
+  `currentTime` ran ahead to 353 ms, stalled for about 230 ms until the sound caught up, and went on; a tap in that time was
+  up to 0.35 s off. The position now comes from the audio clock minus the output latency: no stall, first movement after
+  30 ms (90 ms when the device was closed). Do not go back to the element's clock.
+  - Rust decodes the song (`pcm`), so playback, waveform and aligner share one decoder and one time axis. It costs about
+    12 MB of memory per minute of 16-bit stereo while loading and twice that as float afterwards.
+  - Web Audio has no pitch-preserving speed, so 0.5× and 0.75× use a small WSOLA stretcher; clicks in a test signal landed
+    within 20 ms of their place, without drift.
+  - Binary IPC needs `connect-src ipc:` in the CSP. The asset protocol, which could read any file, is no longer enabled.
 - **Logic in `ops.rs`, Tauri only in `lib.rs`**, as in MasterQ, so the operations are unit-tested without a window.
 - **Models stay loaded** in an `Engine` between runs (recognizer reloaded only when model or GPU changes); a missing
   model is downloaded with progress instead of failing, since a GUI user cannot pass `--download`.
