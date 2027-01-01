@@ -17,6 +17,7 @@
 | 2026-12-19 | 0.1.0 | GUI 편집기 첫 버전(ROADMAP R4): 정렬, 파형, 탭 싱크, 드래그, undo, 저장, 내보내기 |
 | 2026-12-21 | 0.1.0 | 소유자의 *Don't Skip Me* 정답지로 목소리 시작 보정(+200 ms) |
 | 2026-12-22 | 0.1.0 | 첫 릴리스: macOS, Windows, Linux용 CLI와 앱, 앱에서 CLI 설치와 업데이트 |
+| 2027-01-01 | — | GUI 새 디자인: 가사지 |
 
 ## 구조
 
@@ -34,7 +35,8 @@ crates/lyricq-core   audio.rs     디코딩(symphonia) → 채널 / mono → 리
 crates/lyricq-cli    main.rs      align, batch, convert, models
 crates/lyricq-gui    src/ops.rs   Tauri 타입 없는 GUI 동작(모델·다운로드, 캐시된 Engine, peak, JSON 읽기·저장,
                                   내보내기). src/lib.rs는 이를 Tauri 명령으로 연결
-                     ui/          순수 HTML/JS/CSS 편집기(MasterQ의 theme.js). 음원은 asset 프로토콜로 재생
+                     ui/          순수 HTML/JS/CSS 편집기(MasterQ의 theme.js). player.js가 디코딩된 곡(`pcm`
+                                  명령)을 Web Audio로 재생
 examples/m0.rs           한 곡에 한 설정 실행(디버그 환경 변수: LYRICQ_DEBUG_TOKENS, LYRICQ_DEBUG_RAW,
                          LYRICQ_WHISPER_LOG)
 scripts/eval_lines.py    타임라인 하나를 정답 CSV와 비교한 줄 시작 정확도(줄은 텍스트로 짝지음)
@@ -110,8 +112,27 @@ R 허수)으로 사용. 출력 스펙트로그램은 3 073 bin까지 0으로 채
   `[섹션] (…)`은 항상 섹션 표기로 처리. 9곡 정확도는 그대로(0.3초 이내 `fast` 70.4 → 69.9%, `accurate` 73.9 → 73.6%).
   *Works On My Machine*은 인식 프롬프트가 바뀌어 3–4줄 나빠졌고 *맨발*은 좋아짐. 목적은 정확도가 아니라 깨끗한 출력.
 
+### GUI 디자인 (2027-01-01)
+
+- **일부러 MasterQ와 다르게 함**(소유자 요청). MasterQ는 네이비와 민트의 3단 계측기 패널. LyricQ는 교정 중인 가사지로, 흰 종이
+  위의 큰 가사와 시간에 관한 모든 것을 담는 파란 dock(로고 색, 두 테마 공통) 하나로 구성.
+- **편집기에서 노란색은 "확인 필요"만 뜻함.** 가사지·전체 보기·파형에서 같고, 줄을 고치면 사라짐. 편집기의 다른 상태에는
+  쓰지 말 것. 시작 화면에서는 진행 표시에도 씀.
+- **가사지 하나가 karaoke 화면, 줄 표, 단어 목록을 겸함.** 줄의 span은 렌더링할 때 한 번만 만들고 재생 중에는 CSS 변수만
+  바꾸므로, 재생 중에도 단어를 클릭할 수 있음.
+- **긴 한 페이지 대신 두 화면**(시작, 가사지)이라 dock이 스크롤로 사라지지 않음. 가끔 쓰는 설정은 패널에 둠.
+- Figtree(OFL, 라틴 문자만, 19 KB)를 포함. 한국어·일본어는 앱 크기를 위해 시스템 글꼴 사용.
+
 ### GUI 편집기 결정
 
+- **재생은 `<audio>`가 아니라 Web Audio로 함**(2027-01-01). macOS WebKit에서 측정: `play()` 뒤 element의 `currentTime`이 353 ms까지
+  먼저 나아가고, 소리가 따라올 때까지 약 230 ms 멈췄다가 다시 감. 그사이의 탭은 최대 0.35초 어긋남. 이제 위치는 오디오 시계에서
+  출력 지연을 뺀 값이라 멈춤이 없고, 30 ms 뒤(장치가 닫혀 있었으면 90 ms) 움직이기 시작함. element의 시계로 되돌리지 말 것.
+  - Rust가 곡을 디코딩(`pcm`)하므로 재생·파형·정렬이 같은 디코더와 시간축을 씀. 메모리는 16비트 스테레오 1분에 로딩 중 약
+    12 MB, 이후 float로 그 두 배.
+  - Web Audio에는 음높이를 유지하는 속도 조절이 없어 0.5×와 0.75×는 작은 WSOLA로 처리. 시험 신호의 클릭은 제자리에서 20 ms
+    안에 있었고 오차가 쌓이지 않음.
+  - 바이너리 IPC에는 CSP의 `connect-src ipc:`가 필요. 모든 파일을 읽을 수 있던 asset 프로토콜은 이제 켜지 않음.
 - **로직은 `ops.rs`, Tauri는 `lib.rs`에만.** MasterQ와 같이, 창 없이 동작을 단위 테스트함.
 - **모델은 실행 사이에 계속 로드해 둠.** `Engine`에 보관하고 모델이나 GPU 설정이 바뀔 때만 인식기를 다시 로드. GUI 사용자는
   `--download`를 줄 수 없으니 모델이 없으면 실패하지 않고 진행률과 함께 내려받음.

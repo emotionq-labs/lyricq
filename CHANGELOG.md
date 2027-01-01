@@ -7,6 +7,20 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- `lyricq-gui`: new design built around the lyric sheet. Lines fill in as they are sung and lines to check are highlighted,
+  above a blue timeline that stays in view; words are edited in place. Opening and aligning have their own start view,
+  and export, the command line tool and updates moved into panels.
+
+### Added
+- `lyricq-gui`: a button that jumps to the next line to check, and buttons for *starts now* / *ends now*.
+- `lyricq-gui`: ⌘/Ctrl + ← / → moves the end of the selected line or word by 50 ms (Shift: 10 ms).
+- `lyricq-gui`: a line edge dragged close to the line before or after it snaps to it, without a gap or overlap. While
+  paused, line and word edges also snap to the playhead.
+
+### Fixed
+- `lyricq-gui`: the playhead ran up to 0.35 s ahead of the sound after pressing play, then paused; taps in that time were off.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

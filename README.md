@@ -61,21 +61,22 @@ Drop a song (its lyrics file with the same name is picked up automatically) or a
 | Enter | Tap: the selected line starts at the playhead, the next line is selected |
 | `]` | The selected line ends at the playhead |
 | ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
+| ⌘← / ⌘→ (Ctrl+← / Ctrl+→) | Move the selected line's end by 50 ms; with Shift 10 ms |
 | ↑ / ↓ | Select the previous / next line |
-| Drag a line edge in the waveform | Move that line's start or end |
-| W | Word mode on / off: Enter, `]`, ← / → and dragging act on the selected word instead of the line |
+| Drag a line edge in the waveform | Move the start or end. Near the previous line’s end or next line’s start, the edge snaps to it; while paused it also snaps to the playhead, for words too. |
+| W | Word mode on / off: Enter, `]`, the arrow keys and dragging act on the selected word instead of the line |
 | `,` / `.` | Word mode: previous / next word |
 | ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y) | Undo / redo |
 | ⌘S (Ctrl+S) | Save the timeline JSON |
 
-Lines below confidence 0.6 are red until you edit them. Words and syllables follow their line when it moves, so
+Lines below confidence 0.6 are highlighted until you edit them, and the button next to the song title jumps to the next one. Words and syllables follow their line when it moves, so
 fix lines first, then words. A line's start and end follow its first and last word. Lines stay
 in order: a line moved past its neighbour pushes it along. *Export* writes any of the formats (CSV frame columns
 included) to `lyrics/` next to the audio, and never overwrites a file unless you tick *Overwrite existing files*.
 
 ### Command line tool from the app
 
-The *Command line tool* section at the bottom of the app installs the `lyricq` command it ships, without administrator
+*Settings → Command line tool* installs the `lyricq` command it ships, without administrator
 rights: to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\LyricQ\bin` on Windows. If that folder is not on
 your `PATH`, the app shows what to add; it never edits your shell settings. After an app update the button becomes
 *Update*; *Remove* deletes the command again. A `lyricq` from elsewhere (Homebrew, cargo) is never removed, and only
@@ -86,7 +87,7 @@ replaced if you confirm. Apps built with `scripts/bundle_gui.py` include the com
 
 When it starts, the installed app asks GitHub whether a newer release exists, and shows it at the top. Nothing is downloaded
 until you press *Update and restart*; the package is installed only if its signature is valid. Turn the check off, or
-run it yourself, under *Updates* at the bottom. This is separate from the `lyricq` command, which you update with its
+run it yourself, under *Settings → Updates*. This is separate from the `lyricq` command, which you update with its
 own button.
 
 ## Quick start
