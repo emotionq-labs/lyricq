@@ -93,7 +93,7 @@ own button.
 ## Quick start
 
 ```bash
-lyricq models download small                       # once: 190 MB, SHA-256 verified
+lyricq models download small mdx-vocals            # once: 220 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -101,7 +101,8 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 Add `--download` to `align`/`batch` to fetch a missing model automatically. For the best accuracy use
-`--preset accurate` (`large-v3-turbo` + vocal separation; models `large-v3-turbo` and `mdx-vocals`, 574 MB + 30 MB).
+`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use `mdx-vocals` (30 MB) to place line starts and ends on the
+voice; without it `fast` still works, with less precise times.
 
 ## Commands
 
@@ -120,9 +121,9 @@ Add `--download` to `align`/`batch` to fetch a missing model automatically. For 
 | `--level` | `line` | `line`, `word` or `syllable` (Korean syllables, Japanese morae) |
 | `-f, --format` | `lrc` | Comma-separated: `lrc,elrc,srt,vtt,json,csv` |
 | `-o, --out` | `lyrics/` next to the audio | Output folder. Source files are never modified |
-| `--preset` | `fast` | `fast` = `small` model on the full mix; `accurate` = `large-v3-turbo` on separated vocals |
+| `--preset` | `fast` | `fast` = `small` model listening to the full mix; `accurate` = `large-v3-turbo` listening to the separated vocals. Both place lines on the separated vocals |
 | `--model` | — | Any recognition model from `lyricq models list` (overrides `--preset`) |
-| `--separate` / `--no-separate` | by preset | Force vocal separation on or off (default: off with `fast`, on with `accurate`) |
+| `--separate` / `--no-separate` | by preset | `--separate`: recognize the separated vocals also with `fast`. `--no-separate`: never separate; faster, less precise times |
 | `--parts` | off | Keep singer labels and backing vocals (see below) |
 | `--frames` / `--fps` | off / `30` | Add `start_frame,end_frame` (`MM:SS.FF`) to CSV |
 | `--offset` | `0` | Shift all times (ms, negative = earlier) |
@@ -178,11 +179,11 @@ that directory. Model licenses: [MODELS.md](MODELS.md).
 
 ## How it works
 
-Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; preset `accurate` or `--separate`) → 16 kHz
+Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `fast` still recognizes the full mix) → 16 kHz
 mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
-→ interpolation inside voiced regions, line starts snapped to voice onsets on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+→ interpolation inside voiced regions, line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Contributing and license
 

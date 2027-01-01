@@ -45,11 +45,10 @@ pub struct Capabilities {
 }
 
 fn preset_models(p: Preset) -> Vec<&'static ModelInfo> {
-    let mut v = vec![models::find(p.model_name()).expect("preset model is registered")];
-    if p.separate() {
-        v.push(models::find(models::SEPARATION_MODEL).expect("separation model is registered"));
-    }
-    v
+    vec![
+        models::find(p.model_name()).expect("preset model is registered"),
+        models::find(models::SEPARATION_MODEL).expect("separation model is registered"),
+    ]
 }
 
 pub fn capabilities() -> Capabilities {
@@ -65,7 +64,7 @@ pub fn capabilities() -> Capabilities {
             PresetInfo {
                 name: preset_name(p),
                 model: p.model_name(),
-                separate: p.separate(),
+                separate: !p.recognize_mix(),
                 installed: missing == 0,
                 download_mb: missing.div_ceil(1_000_000),
             }
@@ -252,7 +251,7 @@ impl Engine {
 
         let info = models::find_or_err(preset.model_name()).map_err(err)?;
         let model_path = ensure_model(info, &*report)?;
-        if preset.separate() && self.separator.is_none() {
+        if self.separator.is_none() {
             let sinfo = models::find_or_err(models::SEPARATION_MODEL).map_err(err)?;
             let spath = ensure_model(sinfo, &*report)?;
             self.separator = Some(lyricq_core::separate::Separator::load(&spath).map_err(err)?);
@@ -269,16 +268,14 @@ impl Engine {
             self.recognizer = Some((info.name.to_string(), gpu, rec));
         }
         let (_, _, rec) = self.recognizer.as_mut().expect("loaded above");
-        let separator: Option<&dyn pipeline::VocalSeparator> = if preset.separate() {
-            self.separator
-                .as_ref()
-                .map(|s| s as &dyn pipeline::VocalSeparator)
-        } else {
-            None
-        };
+        let separator = self
+            .separator
+            .as_ref()
+            .map(|s| s as &dyn pipeline::VocalSeparator);
         let opts = AlignOptions {
             language: req.language.clone().or_else(|| Some("auto".into())),
             level,
+            recognize_mix: preset.recognize_mix(),
             ..Default::default()
         };
         let r = report.clone();

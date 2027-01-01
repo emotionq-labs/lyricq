@@ -138,11 +138,12 @@ impl Preset {
             Self::Accurate => "large-v3-turbo",
         }
     }
-    /// Whether the preset separates the vocals before recognition. `fast` skips it (on the
-    /// reference song it did not improve `small`); `accurate` uses it (it made `large-v3-turbo`
-    /// both more accurate and robust against repetition loops).
-    pub fn separate(self) -> bool {
-        matches!(self, Self::Accurate)
+    /// Whether the preset recognizes the full mix instead of the separated vocals. `fast` does (on
+    /// the reference song separation did not improve `small`); `accurate` does not (it made
+    /// `large-v3-turbo` both more accurate and robust against repetition loops). Both use the
+    /// separated vocals to place line starts and ends.
+    pub fn recognize_mix(self) -> bool {
+        matches!(self, Self::Fast)
     }
 }
 
@@ -285,7 +286,7 @@ mod tests {
         }
         assert!(find(Preset::Fast.model_name()).is_some());
         assert!(find(Preset::Accurate.model_name()).is_some());
-        assert!(!Preset::Fast.separate() && Preset::Accurate.separate());
+        assert!(Preset::Fast.recognize_mix() && !Preset::Accurate.recognize_mix());
         assert!(find_or_err("nope").is_err());
         assert_eq!(find(SEPARATION_MODEL).unwrap().kind, ModelKind::Separation);
     }

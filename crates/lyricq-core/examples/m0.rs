@@ -74,6 +74,7 @@ fn main() -> lyricq_core::Result<()> {
     let file = audio.file_name().unwrap().to_string_lossy().into_owned();
     let mut tl = pipeline::align_audio(
         &mono,
+        None,
         &file,
         &lyrics,
         &mut rec,
