@@ -17,7 +17,7 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-19 | 0.1.0 | GUI editor, first version (ROADMAP R4): align, waveform, tap-sync, drag, undo, save, export |
 | 2026-12-21 | 0.1.0 | Voice start calibration (+200 ms) from the owner's *Don't Skip Me* reference |
 | 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
-| 2027-01-01 | — | GUI redesign: the lyric sheet |
+| 2027-01-01 | 0.2.0 | GUI redesign (the lyric sheet), playback on the audio clock, end nudge keys, edge snapping |
 
 ## Architecture
 
