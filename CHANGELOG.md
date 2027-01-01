@@ -7,6 +7,8 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Changed
 - `lyricq-gui`: new design built around the lyric sheet. Lines fill in as they are sung and lines to check are highlighted,
   above a blue timeline that stays in view; words are edited in place. Opening and aligning have their own start view,
