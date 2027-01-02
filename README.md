@@ -62,6 +62,7 @@ Drop a song (its lyrics file with the same name is picked up automatically) or a
 | ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
 | ⌘← / ⌘→ (Ctrl+← / Ctrl+→) | Move the selected line's end by 50 ms; with Shift 10 ms |
 | ↑ / ↓ | Select the previous / next line |
+| Click or drag in the overview (the strip above the waveform) | Move the playhead and the visible part of the waveform; playback goes on when you let go |
 | Drag a line edge in the waveform | Move the start or end. Near the previous line’s end or next line’s start, the edge snaps to it; while paused it also snaps to the playhead, for words too. |
 | W | Word mode on / off: Enter, `]`, the arrow keys and dragging act on the selected word instead of the line |
 | `,` / `.` | Word mode: previous / next word |

@@ -133,7 +133,7 @@ li.now.low .w { --to: var(--on-mark); }
 .dock :focus-visible { outline-color: var(--dock-mark); }
 .dock .pop :focus-visible { outline-color: var(--blue); }
 canvas { display: block; width: 100%; }
-#overview { height: 34px; background: var(--dock-deep); cursor: pointer; }
+#overview { height: 34px; background: var(--dock-deep); cursor: pointer; touch-action: none; }
 #wave { height: 156px; cursor: crosshair; touch-action: none; }
 .transport { display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 20px; background: var(--dock-deep); }
 .transport button, .transport select { border-color: rgb(255 255 255 / .4); background: transparent; color: var(--dock-ink); }
