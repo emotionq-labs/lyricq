@@ -379,6 +379,9 @@ R 허수)으로 사용. 출력 스펙트로그램은 3 073 bin까지 0으로 채
 
 ## 함정
 
+- **모델을 쥔 채 종료하면 앱이 중단됨(macOS, Metal).** whisper.cpp의 Metal 정리 코드가 종료 시점에 모든 모델이 해제됐는지
+  확인함(`GGML_ASSERT([rsets->data count] == 0)`). GUI는 모델을 managed state에 두는데 Tauri가 이를 drop하지 않음.
+  `RunEvent::Exit`에서, 그리고 업데이트로 재시작하기 전에 해제함. 정렬 중에는 해제할 수 없어 `_exit`로 끝냄.
 - **Whisper 반복 루프.** 가사 프롬프트를 주면 `large-v3-turbo`가 96초 무렵부터 곡 끝까지 "You're my hero, my only one
   who's in love"를 반복함. 증상: 수십 개 토큰이 *같은* DTW 시각을 가짐(정상 출력은 2개 이하). 몰린 토큰 필터와
   프롬프트 없는 재시도로 해결. 프롬프트를 빼면 루프는 없지만 두 모델 모두 정확도가 떨어짐.
