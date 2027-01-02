@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `lyricq-gui`: drag in the overview above the waveform to move through the song. Playback pauses while dragging and
+  goes on from the new position.
+
 ## [0.2.0] - 2027-01-01
 
 ### Changed
