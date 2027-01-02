@@ -7,6 +7,21 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-03
+
+### Changed
+- More precise line and word times: both presets now also align the lyrics directly to the separated vocals with a new
+  model, `omniasr-ctc` (Apache-2.0). Over 11 songs, lines starting within 0.3 s went from 78 to 85 %, and lines more than
+  0.5 s off were halved (10 to 5 %). It is one more download (367 MB) and about 10 s more per song; without the model the
+  CLI prints a note and goes on as before.
+
+### Added
+- `lyricq-gui`: drag in the overview above the waveform to move through the song. Playback pauses while dragging and
+  goes on from the new position.
+
+### Fixed
+- `lyricq-gui` (macOS): quitting, or restarting for an update, after an alignment no longer ends in a crash report.
+
 ## [0.2.0] - 2027-01-01
 
 ### Changed

@@ -1,5 +1,8 @@
 //! End-to-end alignment: audio + lyrics → [`Timeline`].
-use crate::align::{self, vad::Vad, voice::VoiceLevel, ProgressFn, RecToken, Recognizer, WordTime};
+use crate::align::{
+    self, vad::Vad, voice::Prior, voice::VoiceLevel, ForcedAligner, ProgressFn, RecToken,
+    Recognizer, WordTime,
+};
 use crate::audio::{self, Mono, Multi};
 use crate::error::{Error, Result};
 use crate::lyrics::Lyrics;
@@ -134,11 +137,13 @@ fn vocal_stem(audio: &Multi, sep: &dyn VocalSeparator, progress: StageProgress) 
 }
 
 /// Decode `audio_path` (separating the vocals when a separator is given) and align `lyrics` to it.
+/// `aligner` refines the times on the separated vocals, so it needs a separator.
 pub fn align_file(
     audio_path: &Path,
     lyrics: &Lyrics,
     recognizer: &mut dyn Recognizer,
     separator: Option<&dyn VocalSeparator>,
+    aligner: Option<&dyn ForcedAligner>,
     opts: &AlignOptions,
     progress: StageProgress,
 ) -> Result<Timeline> {
@@ -167,6 +172,7 @@ pub fn align_file(
         &file,
         lyrics,
         recognizer,
+        aligner,
         &opts,
         progress,
     )?;
@@ -175,14 +181,16 @@ pub fn align_file(
 }
 
 /// Align `lyrics` to already-decoded 16 kHz mono audio. `stem` is the isolated voice of the same
-/// song, used to place line starts and ends; `audio` itself serves when it is a stem
-/// ([`AlignOptions::vocals_only`]).
+/// song, used by `aligner` and to place line starts and ends; `audio` itself serves when it is a
+/// stem ([`AlignOptions::vocals_only`]). Without a stem `aligner` is not used.
+#[allow(clippy::too_many_arguments)]
 pub fn align_audio(
     audio: &Mono,
     stem: Option<&Mono>,
     file_name: &str,
     lyrics: &Lyrics,
     recognizer: &mut dyn Recognizer,
+    aligner: Option<&dyn ForcedAligner>,
     opts: &AlignOptions,
     progress: StageProgress,
 ) -> Result<Timeline> {
@@ -201,9 +209,8 @@ pub fn align_audio(
     }
     let duration = audio.duration_ms();
     let vad = Vad::detect(&audio.samples, audio.sample_rate);
-    let voice = stem
-        .or(opts.vocals_only.then_some(audio))
-        .map(|s| VoiceLevel::new(&s.samples, s.sample_rate));
+    let stem = stem.or(opts.vocals_only.then_some(audio));
+    let voice = stem.map(|s| VoiceLevel::new(&s.samples, s.sample_rate));
     // Recognize `[lo, hi)` ms, skipping leading silence: whisper tends to give up on a window
     // that opens with many seconds of silence, which separated vocals often do.
     let mut recognize_span =
@@ -349,6 +356,14 @@ pub fn align_audio(
     progress(Stage::Recognize, 100.0);
 
     progress(Stage::Align, 0.0);
+    let aligned = match (aligner, stem) {
+        (Some(a), Some(stem)) => {
+            let p = progress.clone();
+            let p: ProgressFn = Arc::new(move |pct| p(Stage::Align, pct));
+            a.align(stem, &words.text, &words.starts_line, p)?
+        }
+        _ => Vec::new(),
+    };
     let engine = EngineInfo {
         backend: recognizer.backend().to_string(),
         model: recognizer.model(),
@@ -360,6 +375,7 @@ pub fn align_audio(
         lyrics,
         &words,
         matched,
+        &aligned,
         &vad,
         voice.as_ref(),
         AudioInfo {
@@ -538,7 +554,16 @@ pub fn build_timeline(
     }
     let matched = words.match_tokens(tokens, 0..words.text.len());
     assemble(
-        lyrics, &words, matched, vad, None, audio, engine, language, opts,
+        lyrics,
+        &words,
+        matched,
+        &[],
+        vad,
+        None,
+        audio,
+        engine,
+        language,
+        opts,
     )
 }
 
@@ -547,6 +572,7 @@ fn assemble(
     lyrics: &Lyrics,
     w: &Words,
     matched: Vec<Option<WordTime>>,
+    aligned: &[Option<WordTime>],
     vad: &Vad,
     voice: Option<&VoiceLevel>,
     audio: AudioInfo,
@@ -566,8 +592,12 @@ fn assemble(
     if opts.vocals_only {
         snap_line_starts(&mut times, starts_line, vad);
     }
+    let from_aligner = take_aligned(&mut times, aligned, line_of);
+    if from_aligner.contains(&true) {
+        align::tidy(&mut times, vad, duration);
+    }
     if let Some(voice) = voice {
-        place_lines(&mut times, starts_line, voice, duration);
+        place_lines(&mut times, starts_line, &from_aligner, voice, duration);
     }
     // Sung words run into each other: within a line, close small gaps so each word lasts until
     // the next one starts (what karaoke highlighting expects).
@@ -665,9 +695,66 @@ const TAIL_MS: u64 = 300;
 /// earlier, subtitle-style lead-in.
 pub const VOICE_START_SHIFT_MS: i64 = 170;
 
+/// Use the forced aligner's times for every line where they can be trusted, and tell for which
+/// words that was. It knows the text, so it is the more precise one; but it has to put every line
+/// somewhere, also lines that are not sung. So when it doubts the start of the line or is far from
+/// the recognizer, the recognizer wins if it heard the line well. Confidences stay the recognizer's: a line it did not hear is still worth a check.
+fn take_aligned(
+    times: &mut [WordTime],
+    aligned: &[Option<WordTime>],
+    line_of: &[usize],
+) -> Vec<bool> {
+    let mut taken = vec![false; times.len()];
+    if aligned.len() != times.len() {
+        return taken;
+    }
+    let mut a = 0;
+    while a < times.len() {
+        let b = a + line_of[a..].partition_point(|&l| l == line_of[a]);
+        if let Some(words) = aligned[a..b].iter().copied().collect::<Option<Vec<_>>>() {
+            let shift = (VOICE_START_SHIFT_MS + ALIGNER_LATE_MS) as u64;
+            let apart =
+                (times[a].start_ms + VOICE_START_SHIFT_MS as u64).abs_diff(words[0].start_ms);
+            let sure = times[a..b].iter().map(|t| t.confidence).sum::<f32>() / (b - a) as f32;
+            let trusted = words[0].confidence > 0.0 && apart <= TRUST_ALIGNER_MS;
+            if trusted || sure < RETRY_BELOW {
+                // A last word can land behind an instrumental break, on the start of the next
+                // phrase. From there on the recognizer's times stay.
+                let stray = (1..words.len()).find(|&k| {
+                    words[k].start_ms > words[k - 1].start_ms + STRAY_WORD_MS
+                        && (times[a + k].start_ms + VOICE_START_SHIFT_MS as u64)
+                            .abs_diff(words[k].start_ms)
+                            > TRUST_ALIGNER_MS
+                });
+                let keep = stray.unwrap_or(words.len());
+                for (t, w) in times[a..b].iter_mut().zip(words).take(keep) {
+                    t.start_ms = w.start_ms.saturating_sub(shift);
+                    t.end_ms = w.end_ms.saturating_sub(shift);
+                }
+                taken[a..b].fill(true);
+            }
+        }
+        a = b;
+    }
+    taken
+}
+
+/// How much later than the voice the forced aligner hears a syllable.
+const ALIGNER_LATE_MS: i64 = 30;
+/// Words of one line further apart than this may have a break between them.
+const STRAY_WORD_MS: u64 = 3_000;
+/// Up to this distance from the recognizer the aligner is trusted.
+const TRUST_ALIGNER_MS: u64 = 1_000;
+
 /// Move each line's first word to the syllable onset heard near it, and its last word's end to
 /// where the voice stops. Works on times before [`VOICE_START_SHIFT_MS`] is added.
-fn place_lines(times: &mut [WordTime], starts_line: &[bool], voice: &VoiceLevel, duration: u64) {
+fn place_lines(
+    times: &mut [WordTime],
+    starts_line: &[bool],
+    from_aligner: &[bool],
+    voice: &VoiceLevel,
+    duration: u64,
+) {
     const SHIFT: u64 = VOICE_START_SHIFT_MS as u64;
     let n = times.len();
     for i in (0..n).filter(|&i| starts_line[i]) {
@@ -683,7 +770,12 @@ fn place_lines(times: &mut [WordTime], starts_line: &[bool], voice: &VoiceLevel,
             continue;
         }
         let expected = times[i].start_ms + SHIFT;
-        let Some(onset) = voice.onset_near(expected, from + SHIFT, to + SHIFT) else {
+        let prior = if from_aligner[i] {
+            Prior::ALIGNED
+        } else {
+            Prior::RECOGNIZED
+        };
+        let Some(onset) = voice.onset_near(expected, from + SHIFT, to + SHIFT, prior) else {
             continue;
         };
         let start = onset.saturating_sub(SHIFT);
@@ -896,13 +988,64 @@ mod tests {
             confidence: 1.0,
         };
         let mut times = [word(1150, 1400), word(1500, 1700), word(4150, 4400)];
-        place_lines(&mut times, &[true, false, true], &voice, 8000);
+        place_lines(&mut times, &[true, false, true], &[false; 3], &voice, 8000);
         let near = |got: u64, want: u64| (got + shift).abs_diff(want) <= 50;
         assert!(near(times[0].start_ms, 1000), "{times:?}");
         assert_eq!(times[1].start_ms, 1500 - shift); // only line starts move
         assert!(near(times[1].end_ms, 2000), "{times:?}");
         assert!(near(times[2].start_ms, 4000), "{times:?}");
         assert!(near(times[2].end_ms, 5000), "{times:?}");
+    }
+
+    #[test]
+    fn aligner_times_are_used_where_they_can_be_trusted() {
+        let at = |s: u64, confidence: f32| WordTime {
+            start_ms: s,
+            end_ms: s + 300,
+            confidence,
+        };
+        let late = (VOICE_START_SHIFT_MS + ALIGNER_LATE_MS) as u64;
+        // Near the recognizer; far from a sure one; far from an unsure one; doubtful; incomplete.
+        let heard = [
+            at(1_000, 0.9),
+            at(5_000, 0.9),
+            at(9_000, 0.1),
+            at(20_000, 0.9),
+            at(30_000, 0.9),
+            at(31_000, 0.9),
+        ];
+        let aligned = [
+            Some(at(700, 1.0)),
+            Some(at(8_000, 1.0)),
+            Some(at(12_000, 1.0)),
+            Some(at(20_100, 0.0)),
+            Some(at(30_100, 1.0)),
+            None,
+        ];
+        let mut times = heard;
+        let taken = take_aligned(&mut times, &aligned, &[0, 1, 2, 3, 4, 4]);
+        assert_eq!(taken, [true, false, true, false, false, false]);
+        assert_eq!(times[0].start_ms, 700 - late);
+        assert_eq!(times[2].start_ms, 12_000 - late);
+        assert_eq!(times[0].confidence, 0.9);
+        assert_eq!((times[1], times[3]), (heard[1], heard[3]));
+        // The last word landed behind a break: only the words before it are taken.
+        let mut times = [at(1_000, 0.9), at(1_500, 0.9)];
+        let aligned = [Some(at(900, 1.0)), Some(at(24_000, 1.0))];
+        assert_eq!(take_aligned(&mut times, &aligned, &[0, 0]), [true, true]);
+        assert_eq!((times[0].start_ms, times[1].start_ms), (900 - late, 1_500));
+        // A held word that the recognizer also heard late stays.
+        let mut times = [at(1_000, 0.9), at(5_000, 0.9)];
+        let aligned = [Some(at(900, 1.0)), Some(at(5_100, 1.0))];
+        take_aligned(&mut times, &aligned, &[0, 0]);
+        assert_eq!(times[1].start_ms, 5_100 - late);
+        // No aligner.
+        let mut times = heard;
+        assert_eq!(
+            take_aligned(&mut times, &[], &[0, 1, 2, 3, 4, 4]),
+            [false; 6]
+        );
+        assert_eq!(times, heard);
     }
 
     #[test]

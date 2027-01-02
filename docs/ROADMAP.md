@@ -2,7 +2,7 @@
 
 **English** · [한국어](ROADMAP.ko.md)
 
-State as of **2027-01-01** (`0.2.0`: CLI and GUI editor). Read [HISTORY.md](HISTORY.md) first for what exists
+State as of **2027-01-02** (`0.3.0`: CLI and GUI editor). Read [HISTORY.md](HISTORY.md) first for what exists
 and why. Within each group, higher items come first; no item promises a version. Finishing an item means moving it
 into `HISTORY.md` and deleting it here, in the same pull request.
 
@@ -14,16 +14,13 @@ into `HISTORY.md` and deleting it here, in the same pull request.
   off in highly repetitive sections.
 - **2026-12-21:** every time moved +200 ms so lines start on the voice (*Don't Skip Me*: median error 0.21 → 0.06 s). The
   figures above predate it; the older references start lines before the voice and need re-timing to the same rule.
-- **2027-01-01:** line starts and ends now use the vocal stem in both presets (ten songs: ≤0.3 s 77-78 %, median error
-  0.12 s). Next: lines the recognizer puts seconds away, e.g. *기억을 세탁하는 밤* around 2:00 (`accurate`) and its first
-  lines (`fast` on the CPU).
-- **Tried and dropped** (numbers in `HISTORY.md`): energy-rise snapping, spectral-flux snapping,
+- **2027-01-02:** the lyrics are force-aligned on the vocal stem with a CTC model (11 songs: ≤0.3 s 85 %, or 92-93 % after
+  removing the habit of each older reference; median error 50 ms).
+- **Tried and dropped** (numbers in `HISTORY.md`): energy-rise snapping, spectral-flux snapping, a spectral-change model,
   whisper segment / `t0` timestamps for line starts, gap re-recognition with a prompt or extra context, per-line local
   re-alignment in a short window.
-- **Status:** plateau with the whisper backend (analysis in `HISTORY.md`: misses are spread just outside ±0.3 s and
-  mostly high-confidence). Paused until the CTC backend exists.
-- **Remaining ideas:** a CTC aligner (Later) whose
-  frame-level emissions give onsets without DTW lag; a stronger separation model if its license is confirmed.
+- **Next:** measure on the CPU; short repeated English lines (*Up, up, …*) and starts without a consonant (*Look at me*); the
+  unquantized model; whether the aligner alone can replace the recognizer's gap and retry passes, which would save time.
 - **Done when:** ≥95 % within 0.3 s on the benchmark with the default preset, numbers in `HISTORY.md`.
 
 ### R2. Word and syllable precision
@@ -32,7 +29,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - **Done when:** a word-level reference exists for at least one song and word MAE is reported.
 
 ### R3. Benchmark set and harness
-- Exists: `scripts/bench.py` + 10 reference songs (owner's, outside the repo). Still to do: Japanese songs,
+- Exists: `scripts/bench.py` + 11 reference songs (owner's, outside the repo). Still to do: Japanese songs,
   JamendoLyrics MultiLang once its license is confirmed, results in `docs/BENCHMARK.md`
   (+ `.ko.md`), re-check the separation default on the benchmark; make the gap pass cheaper (it re-recognizes
   instrumental breaks: +40 % time with `fast`; packing gaps into one buffer loses accuracy; skipping unvoiced gaps
@@ -51,7 +48,7 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 ## 3. Release and distribution (M4)
 
 ### R5. Release
-- Run the downloaded `0.2.0` app and CLI on real Windows and Linux machines and on an Intel Mac, GPU option included.
+- Run the downloaded `0.3.0` app and CLI on real Windows and Linux machines and on an Intel Mac, GPU option included.
 - After the second release: update an installed copy from the first one on each system; only macOS was tried, locally.
 - Homebrew tap (formula + cask), crates.io (`lyricq-core`, `lyricq-cli`), later winget/Scoop.
 
@@ -59,7 +56,6 @@ into `HISTORY.md` and deleting it here, in the same pull request.
 - Deferred by decision; needs the owner's Apple Developer / signing certificates.
 
 ## 4. Later
-- `ctc` backend (wav2vec2-family CTC + Viterbi forced alignment, permissive models only).
 - GPU builds for Windows/Linux (CUDA/Vulkan features).
 - Overlapping duet parts (per-singer separation and alignment).
 - More formats (TTML).

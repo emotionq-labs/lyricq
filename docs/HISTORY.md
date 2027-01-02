@@ -19,6 +19,8 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
 | 2027-01-01 | 0.2.0 | GUI redesign (the lyric sheet), playback on the audio clock, end nudge keys, edge snapping |
 | 2027-01-01 | 0.2.0 | Line starts and ends placed on the vocal stem, in both presets |
+| 2027-01-02 | 0.3.0 | Forced alignment of the lyrics on the vocal stem (CTC), in both presets |
+| 2027-01-02 | 0.3.0 | Dragging in the overview; no more crash when quitting after an alignment (macOS) |
 
 ## Architecture
 
@@ -28,7 +30,8 @@ crates/lyricq-core   audio.rs     decode (symphonia) → channels / mono → res
                      lyrics.rs    .txt / .lrc / .md → Lyrics (sections, stanzas, --parts singer/backing)
                      text.rs      word/syllable split, normalization (NFKC, jamo, kana folding), language guess
                      align/       Recognizer trait, whisper.rs (whisper-rs + DTW), match_words, outlier rejection,
-                                  collapsed-timestamp filter, fill_gaps, tidy, vad.rs, voice.rs (line starts/ends on the stem)
+                                  collapsed-timestamp filter, fill_gaps, tidy, vad.rs, voice.rs (line starts/ends on the stem),
+                                  ctc.rs (forced alignment: ONNX via tract + Viterbi)
                      pipeline.rs  two-pass alignment → Timeline
                      timeline.rs  canonical JSON model (schema version 1)
                      formats.rs   JSON, LRC, Enhanced LRC, SRT, VTT, CSV
@@ -69,11 +72,15 @@ scripts/bench.py         runs `lyricq align` over a manifest of reference songs 
 8. Make times monotonic, cut word ends at silences ≥300 ms, minimum 80 ms, close gaps ≤1 s inside a line (legato).
 9. When the stem was recognized: a line's first word moves to the latest voice onset (unvoiced → voiced frame) within −1 s / +0.2 s
    of its recognized start.
-10. With a stem (`align/voice.rs`): each line start moves to the dip in the voice level before the rise into a syllable,
+10. With a stem and the `omniasr-ctc` model (`align/ctc.rs`): the whole lyrics are aligned to the stem (20 ms frames, 20 s
+    windows, one Viterbi path). A line takes these times unless they are more than 1 s from the recognizer's or the
+    letters of its first word lie ≥600 ms apart, and the recognizer heard the line well (confidence ≥0.5). From a word on
+    that lies >3 s after the one before it and >1 s from the recognizer, the line keeps the recognizer's times.
+11. With a stem (`align/voice.rs`): each line start moves to the dip in the voice level before the rise into a syllable,
     weighing dip depth against distance from the expected start, never past the neighbouring words. A line ends at the
     first pause of ≥500 ms after its last word.
-11. Add 170 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
-12. A pause of ≤2 s before the next line is closed; before a longer one, without a stem, the line gets a 300 ms tail.
+12. Add 170 ms (`VOICE_START_SHIFT_MS`) plus `--offset` to every time, so lines start on the voice, not the breath.
+13. A pause of ≤2 s before the next line is closed; before a longer one, without a stem, the line gets a 300 ms tail.
 
 ### Vocal separation
 
@@ -366,8 +373,47 @@ Ten songs (575 lines): this one, *Don't Skip Me* (the CapCut SRT) and the 8 olde
   `accurate` (up to 2.1 s) and the first lines with `fast` on the CPU (up to 7.8 s). The stem only refines a start that
   is already within about 0.35 s.
 
+### Forced alignment (2027-01-02)
+
+The owner corrected the `fast` result of *중력은 잠시 꺼둘게* (68 lines) in the GUI: 17 starts moved, 16 of them earlier, by up to
+1.05 s. The recognizer had been 0.2-1 s late there, so the search on the stem found the dip between two syllables of the
+first word instead of the one before it. The same late tail is in most benchmark songs (18-34 % of lines >150 ms late in 10 of 11).
+
+What did not help, leave-one-song-out on 11 songs (643 lines): an asymmetric search range (small, uneven gain), a model on
+spectral change around the start (worse). The sound around a wrong guess does not tell which syllable it is.
+
+Aligning the known text does. Model: Meta Omnilingual ASR CTC 300M v2, int8 (Apache-2.0, 367 MB, MODELS.md), run by tract.
+Final build on GPU, before → after; the 8 older references centred per song, the three timed by ear as they are:
+
+| Line starts | `fast` | `accurate` |
+|---|---|---|
+| all songs, median error | 69 → 50 ms | 86 → 50 ms |
+| all songs, ≤0.1 s | 57 → 65 % | 54 → 64 % |
+| all songs, ≤0.2 s | 76 → 84 % | 74 → 84 % |
+| all songs, ≤0.3 s | 86 → 93 % | 85 → 92 % |
+| all songs, not centred, ≤0.3 s | 78 → 85 % | 78 → 85 % |
+| *중력은 잠시 꺼둘게*, the 17 corrected lines, median error | 326 → 18 ms | 326 → 18 ms |
+| *기억을 세탁하는 밤*, median error | 40 → 21 ms | 50 → 21 ms |
+| *Don't Skip Me*, median error | 27 → 17 ms | 30 → 17 ms |
+
+- The rule constants were chosen on these same songs. Alignment and search were also checked leaving one song out (≤0.2 s
+  76 → 84 %); the 600 ms and confidence rules were not.
+- Lines the owner left untouched count as exact, which favours the old build: 10 % of those 51 lines are now >0.2 s off.
+- **Not fixed** in that song: *Look at me, I'm flying!* twice (+0.84, +0.48 s; no dip and no clear consonant) and, new,
+  *Up, up, a little higher!* (−1.04 s). Trusting the aligner only up to 0.4-0.9 s would fix the latter but loses elsewhere.
+- It also corrects lines the recognizer put seconds away, e.g. *기억을 세탁하는 밤* around 2:00 with `accurate`.
+- Time for that song: 16 → 26 s (`fast`, GPU, M5 Pro); peak memory 5.3 → 6.0 GB.
+- Measured on the GPU and on Korean and English songs. On the CPU only that song was run (`fast`): the same times, 33 s. Word times come from the aligner too but have no reference yet.
+- The last word of a line can land behind an instrumental break, on the start of the next phrase (3 of 643 lines; *벌써
+  웃음이 나* lasted 23 s too long). Hence the 3 s rule in step 10. Scores of line starts do not show this: compare ends too.
+- The model's file declares shapes that contradict a fixed window; tract needs `with_ignore_value_info(true)`.
+
 ## Pitfalls
 
+- **A loaded model at exit aborts the app (macOS, Metal).** whisper.cpp's Metal cleanup runs at exit and asserts that
+  every model has been freed (`GGML_ASSERT([rsets->data count] == 0)`); the GUI keeps its models in managed state, which
+  Tauri never drops. They are freed on `RunEvent::Exit`, and before an update restarts the app. During an alignment they
+  cannot be freed, so the process ends with `_exit`.
 - **Whisper repetition loops.** With the lyrics prompt, `large-v3-turbo` replayed "You're my hero, my only one who's in
   love" from ~96 s to the end of the song. Symptom: dozens of tokens with the *same* DTW onset (healthy output has ≤2).
   The collapsed-timestamp filter plus the prompt-less retry fixed it. Without the prompt there was no loop but lower

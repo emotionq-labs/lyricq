@@ -32,7 +32,8 @@ tempfile = "3.27.0"
 default = ["whisper", "separate"]
 # Speech recognition backend (whisper.cpp, MIT). Needs cmake and a C/C++ toolchain to build.
 whisper = ["dep:whisper-rs"]
-# Vocal separation (KUIELab MDX-Net vocals, ONNX, run by tract; pure Rust, CPU).
+# Vocal separation (KUIELab MDX-Net) and forced alignment (Omnilingual ASR CTC), both ONNX models
+# run by tract (pure Rust, CPU).
 separate = ["dep:tract-onnx", "dep:realfft"]
 # Apple GPU acceleration for whisper.cpp.
 metal = ["whisper", "whisper-rs/metal"]

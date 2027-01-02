@@ -930,14 +930,46 @@ function setupWave() {
     state.view0 = Math.max(0, Math.min(durationMs() - spanMs() / 2, state.view0 + (d / c.clientWidth) * spanMs()));
     draw();
   }, { passive: false });
-  $("overview").addEventListener("pointerdown", (e) => {
-    const r = $("overview").getBoundingClientRect();
-    const t = ((e.clientX - r.left) / r.width) * durationMs();
+  setupOverview();
+}
+
+// Press to jump, keep dragging to move through the song.
+function setupOverview() {
+  const c = $("overview");
+  let drag = null; // { resume }: playback was on before the drag
+  const seek = (e) => {
+    const r = c.getBoundingClientRect();
+    const at = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const t = at * durationMs();
     player.currentTime = t / 1000;
     state.view0 = Math.max(0, t - spanMs() / 2);
     draw();
     updateNow();
+  };
+  c.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !durationMs()) return;
+    drag = { resume: false };
+    c.setPointerCapture(e.pointerId);
+    seek(e);
   });
+  c.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    // Silent while dragging: restarting the sound at every move would stutter.
+    if (!player.paused) {
+      drag.resume = true;
+      player.pause();
+    }
+    seek(e);
+  });
+  const end = () => {
+    if (!drag) return;
+    const { resume } = drag;
+    drag = null;
+    // At the very end play() would start the song over.
+    if (resume && player.currentTime < player.duration) player.play();
+  };
+  c.addEventListener("pointerup", end);
+  c.addEventListener("pointercancel", end);
 }
 
 function tick() {

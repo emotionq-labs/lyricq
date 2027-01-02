@@ -17,7 +17,8 @@
 //!     Path::new("song.wav"),
 //!     &lyrics,
 //!     &mut rec,
-//!     None,
+//!     None, // vocal separator
+//!     None, // forced aligner
 //!     &Default::default(),
 //!     pipeline::no_progress(),
 //! )?;

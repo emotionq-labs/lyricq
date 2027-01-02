@@ -11,6 +11,11 @@ const WHISPER_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/res
 /// KUIELab MDX-Net vocals model from `kuielab/mdx-net-submission` (MIT), pinned to a commit.
 const KUIELAB_VOCALS_URL: &str = "https://media.githubusercontent.com/media/kuielab/mdx-net-submission/18014d705e18f222e53c7d049a0994a27c1c41be/onnx/vocals.onnx";
 
+/// Meta Omnilingual ASR CTC 300M v2 (Apache-2.0) as an 8-bit ONNX file, pinned to a commit.
+const OMNIASR_CTC_URL: &str = "https://huggingface.co/SajayR/omniasr-ctc-300m-forced-aligner/resolve/3bf7ccf2e5215a7ae70e3d64442732c6cbdde945/onnx/model_quantized.onnx";
+
+/// Name of the forced alignment model.
+pub const ALIGNMENT_MODEL: &str = "omniasr-ctc";
 /// Name of the default vocal separation model.
 pub const SEPARATION_MODEL: &str = "mdx-vocals";
 
@@ -19,6 +24,8 @@ pub enum ModelKind {
     Whisper,
     /// Vocal separation (ONNX).
     Separation,
+    /// Forced alignment of the lyrics (ONNX).
+    Alignment,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +45,7 @@ impl ModelInfo {
         match self.kind {
             ModelKind::Whisper => format!("{WHISPER_BASE_URL}{}", self.file),
             ModelKind::Separation => KUIELAB_VOCALS_URL.to_string(),
+            ModelKind::Alignment => OMNIASR_CTC_URL.to_string(),
         }
     }
     /// Local path where this model is (or would be) stored.
@@ -112,7 +120,16 @@ pub const MODELS: &[ModelInfo] = &[
         size: 29_703_204,
         sha256: "9b7dcb9d878acb0f3e64ff3fd27750faae96577013f6d50f5996875bf4250713",
         license: "MIT",
-        description: "KUIELab MDX-Net vocals (ONNX). Vocal separation, preset `accurate`",
+        description: "KUIELab MDX-Net vocals (ONNX). Vocal separation, both presets",
+    },
+    ModelInfo {
+        name: ALIGNMENT_MODEL,
+        kind: ModelKind::Alignment,
+        file: "omniasr-ctc-300m-v2-int8.onnx",
+        size: 366_697_972,
+        sha256: "d71a6b19e0a5300682653028bb20552984ca96f23a0b827a641e6b88a4468716",
+        license: "Apache-2.0",
+        description: "Omnilingual ASR CTC 300M (ONNX, int8). Forced alignment, both presets",
     },
 ];
 
@@ -289,6 +306,7 @@ mod tests {
         assert!(Preset::Fast.recognize_mix() && !Preset::Accurate.recognize_mix());
         assert!(find_or_err("nope").is_err());
         assert_eq!(find(SEPARATION_MODEL).unwrap().kind, ModelKind::Separation);
+        assert_eq!(find(ALIGNMENT_MODEL).unwrap().kind, ModelKind::Alignment);
     }
 
     #[test]

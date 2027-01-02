@@ -13,8 +13,8 @@ macOS, Windows and Linux.
 - **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
   share `lyricq-core`.
 
-> Status: `0.2.0`. Lines start where the voice does: over ten songs,
-> 78 % of line starts are within 0.3 s of the reference and 97 % within 1 s with `accurate` (more numbers in
+> Status: `0.3.0`. Lines start where the voice does: over eleven songs,
+> 85 % of line starts are within 0.3 s of the reference and 98 % within 1 s with `accurate` (more numbers in
 > [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`.
 
 ## Install
@@ -62,6 +62,7 @@ Drop a song (its lyrics file with the same name is picked up automatically) or a
 | ← / → (Shift) | Move the selected line's start by 50 ms (10 ms); Alt moves the whole line |
 | ⌘← / ⌘→ (Ctrl+← / Ctrl+→) | Move the selected line's end by 50 ms; with Shift 10 ms |
 | ↑ / ↓ | Select the previous / next line |
+| Click or drag in the overview (the strip above the waveform) | Move the playhead and the visible part of the waveform; playback goes on when you let go |
 | Drag a line edge in the waveform | Move the start or end. Near the previous line’s end or next line’s start, the edge snaps to it; while paused it also snaps to the playhead, for words too. |
 | W | Word mode on / off: Enter, `]`, the arrow keys and dragging act on the selected word instead of the line |
 | `,` / `.` | Word mode: previous / next word |
@@ -92,7 +93,7 @@ own button.
 ## Quick start
 
 ```bash
-lyricq models download small mdx-vocals            # once: 220 MB, SHA-256 verified
+lyricq models download small mdx-vocals omniasr-ctc  # once: 587 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -100,8 +101,9 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 Add `--download` to `align`/`batch` to fetch a missing model automatically. For the best accuracy use
-`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use `mdx-vocals` (30 MB) to place line starts and ends on the
-voice; without it `fast` still works, with less precise times.
+`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use two more models for
+precise times: `mdx-vocals` (30 MB) isolates the voice and `omniasr-ctc` (367 MB) finds the lyrics in it. Without them
+`fast` still works, with less precise times.
 
 ## Commands
 
@@ -110,7 +112,7 @@ voice; without it `fast` still works, with less precise times.
 | `align <AUDIO> -l <LYRICS>` | Align one song |
 | `batch <DIR>` | Align every audio file in a folder with the lyrics file of the same name (`.txt` preferred, then `.md`, then `.lrc`) |
 | `convert <JSON> -f <FORMATS>` | Re-render a saved JSON timeline (optionally `--level`, `--offset`) |
-| `models list \| download \| remove \| path` | Manage recognition and separation models |
+| `models list \| download \| remove \| path` | Manage recognition, separation and alignment models |
 
 ### Main options (`align`, `batch`)
 
@@ -182,7 +184,8 @@ Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `
 mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
-→ interpolation inside voiced regions, line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+→ interpolation inside voiced regions → forced alignment of the lyrics on the vocal stem (Omnilingual ASR CTC, ONNX, also run
+by tract), line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Contributing and license
 
