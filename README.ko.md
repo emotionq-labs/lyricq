@@ -88,7 +88,7 @@ cargo)에서 설치한 `lyricq`는 지우지 않으며, 확인을 받은 뒤에�
 ## 빠른 시작
 
 ```bash
-lyricq models download small mdx-vocals            # 처음 한 번: 220 MB, SHA-256 검증
+lyricq models download small mdx-vocals omniasr-ctc  # 처음 한 번: 587 MB, SHA-256 검증
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -96,8 +96,9 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 `align`·`batch`에 `--download`를 붙이면 없는 모델을 자동으로 받습니다. 가장 정확한 결과는 `--preset accurate`
-(`large-v3-turbo`, 574 MB)로 얻을 수 있습니다. 두 프리셋 모두 `mdx-vocals`(30 MB)로 줄의 시작과 끝을 목소리에 맞춥니다.
-이 모델이 없어도 `fast`는 동작하지만 시각이 덜 정밀합니다.
+(`large-v3-turbo`, 574 MB)로 얻을 수 있습니다. 두 프리셋 모두 정밀한 시각을 위해 모델 두 개를 더 씁니다.
+`mdx-vocals`(30 MB)는 목소리를 분리하고 `omniasr-ctc`(367 MB)는 그 안에서 가사의 위치를 찾습니다. 둘이 없어도 `fast`는
+동작하지만 시각이 덜 정밀합니다.
 
 ## 명령
 
@@ -106,7 +107,7 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 | `align <AUDIO> -l <LYRICS>` | 한 곡 정렬 |
 | `batch <DIR>` | 폴더 안의 모든 음원을 같은 이름의 가사 파일과 정렬(`.txt` 우선, 그다음 `.md`, `.lrc`) |
 | `convert <JSON> -f <FORMATS>` | 저장된 JSON 타임라인을 다른 포맷으로 다시 출력(`--level`, `--offset` 선택) |
-| `models list \| download \| remove \| path` | 인식·분리 모델 관리 |
+| `models list \| download \| remove \| path` | 인식·분리·정렬 모델 관리 |
 
 ### 주요 옵션 (`align`, `batch`)
 
@@ -173,7 +174,8 @@ start_time,end_time,start_frame,end_frame,lyrics
 디코딩 → 보컬 분리(KUIELab MDX-Net, ONNX, tract로 순수 Rust 실행, `fast`의 인식은 믹스 그대로) → 16 kHz mono →
 가사를 프롬프트로 준 Whisper(whisper.cpp) 인식과 DTW 토큰 타임스탬프 → 정규화한 인식 결과와
 정규화한 가사(한글은 자모로 분해, 가타카나는 히라가나로)를 글자 단위로 semi-global 정렬 → 동떨어진 매칭 제거와,
-매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간, 보컬 트랙에서 목소리가 시작하고 멈추는 곳으로 줄의 시작과 끝을 옮김 → JSON → 다른 포맷.
+매칭이 안 된 줄만 다시 인식하는 두 번째 패스 → 소리가 있는 구간 안에서 보간 → 보컬 트랙에 가사를 강제
+정렬(Omnilingual ASR CTC, ONNX, 역시 tract로 실행), 보컬 트랙에서 목소리가 시작하고 멈추는 곳으로 줄의 시작과 끝을 옮김 → JSON → 다른 포맷.
 자세한 내용과 실측 결과: [docs/HISTORY.ko.md](docs/HISTORY.ko.md).
 
 ## 기여와 라이선스

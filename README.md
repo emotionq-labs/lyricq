@@ -93,7 +93,7 @@ own button.
 ## Quick start
 
 ```bash
-lyricq models download small mdx-vocals            # once: 220 MB, SHA-256 verified
+lyricq models download small mdx-vocals omniasr-ctc  # once: 587 MB, SHA-256 verified
 lyricq align song.wav --lyrics song.txt            # → lyrics/song.lrc
 lyricq align song.wav -l song.txt --level word -f lrc,elrc,srt,json
 lyricq batch ./album -f lrc,csv                    # 01-intro.wav ↔ 01-intro.txt, ...
@@ -101,8 +101,9 @@ lyricq convert lyrics/song.json -f vtt,csv --frames
 ```
 
 Add `--download` to `align`/`batch` to fetch a missing model automatically. For the best accuracy use
-`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use `mdx-vocals` (30 MB) to place line starts and ends on the
-voice; without it `fast` still works, with less precise times.
+`--preset accurate` (`large-v3-turbo`, 574 MB). Both presets use two more models for
+precise times: `mdx-vocals` (30 MB) isolates the voice and `omniasr-ctc` (367 MB) finds the lyrics in it. Without them
+`fast` still works, with less precise times.
 
 ## Commands
 
@@ -111,7 +112,7 @@ voice; without it `fast` still works, with less precise times.
 | `align <AUDIO> -l <LYRICS>` | Align one song |
 | `batch <DIR>` | Align every audio file in a folder with the lyrics file of the same name (`.txt` preferred, then `.md`, then `.lrc`) |
 | `convert <JSON> -f <FORMATS>` | Re-render a saved JSON timeline (optionally `--level`, `--offset`) |
-| `models list \| download \| remove \| path` | Manage recognition and separation models |
+| `models list \| download \| remove \| path` | Manage recognition, separation and alignment models |
 
 ### Main options (`align`, `batch`)
 
@@ -183,7 +184,8 @@ Decode → vocal separation (KUIELab MDX-Net, ONNX, run in pure Rust by tract; `
 mono → Whisper (whisper.cpp) transcription with DTW token timestamps, prompted with the lyrics →
 semi-global character alignment of the normalized transcript against the normalized lyrics (Hangul decomposed into
 jamo, katakana folded to hiragana) → outlier rejection and a second recognition pass over lines that found no match
-→ interpolation inside voiced regions, line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
+→ interpolation inside voiced regions → forced alignment of the lyrics on the vocal stem (Omnilingual ASR CTC, ONNX, also run
+by tract), line starts and ends moved to where the voice starts and stops on the vocal stem → JSON → other formats. Details and measurements: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Contributing and license
 

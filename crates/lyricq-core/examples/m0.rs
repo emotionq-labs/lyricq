@@ -78,6 +78,7 @@ fn main() -> lyricq_core::Result<()> {
         &file,
         &lyrics,
         &mut rec,
+        None,
         &opts,
         pipeline::no_progress(),
     )?;
