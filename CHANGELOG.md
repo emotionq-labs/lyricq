@@ -11,6 +11,9 @@ project uses [Semantic Versioning](https://semver.org/).
 - `lyricq-gui`: drag in the overview above the waveform to move through the song. Playback pauses while dragging and
   goes on from the new position.
 
+### Fixed
+- `lyricq-gui` (macOS): quitting, or restarting for an update, after an alignment no longer ends in a crash report.
+
 ## [0.2.0] - 2027-01-01
 
 ### Changed

@@ -368,6 +368,10 @@ Ten songs (575 lines): this one, *Don't Skip Me* (the CapCut SRT) and the 8 olde
 
 ## Pitfalls
 
+- **A loaded model at exit aborts the app (macOS, Metal).** whisper.cpp's Metal cleanup runs at exit and asserts that
+  every model has been freed (`GGML_ASSERT([rsets->data count] == 0)`); the GUI keeps its models in managed state, which
+  Tauri never drops. They are freed on `RunEvent::Exit`, and before an update restarts the app. During an alignment they
+  cannot be freed, so the process ends with `_exit`.
 - **Whisper repetition loops.** With the lyrics prompt, `large-v3-turbo` replayed "You're my hero, my only one who's in
   love" from ~96 s to the end of the song. Symptom: dozens of tokens with the *same* DTW onset (healthy output has ≤2).
   The collapsed-timestamp filter plus the prompt-less retry fixed it. Without the prompt there was no loop but lower
