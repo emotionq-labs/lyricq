@@ -3,6 +3,7 @@
 #![cfg_attr(not(feature = "whisper"), allow(unused))]
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
+use lyricq_core::align::ForcedAligner;
 use lyricq_core::formats::{self, Format, WriteOptions};
 use lyricq_core::lyrics::{self, ParseOptions};
 use lyricq_core::models::{self, Preset};
@@ -418,6 +419,34 @@ fn load_separator(args: &AlignArgs) -> Result<Option<Box<dyn pipeline::VocalSepa
     Ok(None)
 }
 
+/// The forced aligner. It listens to the separated vocals, so it is only loaded with a separator.
+#[cfg(feature = "separate")]
+fn load_aligner(args: &AlignArgs) -> Result<Option<Box<dyn ForcedAligner>>> {
+    let info = models::find_or_err(models::ALIGNMENT_MODEL)?;
+    let path = match model_path(info, args) {
+        Ok(p) => p,
+        // Only refines the times, so everything works without the model.
+        Err(_) if !args.download => {
+            if !args.quiet {
+                eprintln!(
+                    "note: times are less precise without the model `{}` (add --download to get it, {} MB)",
+                    info.name,
+                    info.size.div_ceil(1_000_000)
+                );
+            }
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let aligner = lyricq_core::align::ctc::CtcAligner::load(&path)?;
+    Ok(Some(Box::new(aligner)))
+}
+
+#[cfg(not(feature = "separate"))]
+fn load_aligner(_: &AlignArgs) -> Result<Option<Box<dyn ForcedAligner>>> {
+    Ok(None)
+}
+
 /// Whether the vocals, when separated, only refine the times (`fast` without `--separate`).
 fn recognize_mix(args: &AlignArgs) -> Result<bool> {
     Ok(!args.separate && preset(args)?.recognize_mix())
@@ -481,6 +510,10 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
     }
 
     let separator = load_separator(args)?;
+    let aligner = match separator {
+        Some(_) => load_aligner(args)?,
+        None => None,
+    };
     let mut rec = load_recognizer(args)?;
     let mut summaries = Vec::new();
     let mut failures = 0usize;
@@ -499,6 +532,7 @@ fn cmd_align(pairs: &[(PathBuf, PathBuf)], args: &AlignArgs, batch: bool) -> Res
                 &lyrics,
                 &mut rec,
                 separator.as_deref(),
+                aligner.as_deref(),
                 &aopts,
                 progress_printer(!args.quiet, label.clone()),
             )?;

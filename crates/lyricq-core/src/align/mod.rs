@@ -7,11 +7,14 @@
 //!
 //! Words without a match are interpolated between their matched neighbours ([`fill_gaps`]),
 //! weighted by character count and kept inside voiced regions.
+#[cfg(feature = "separate")]
+pub mod ctc;
 pub mod vad;
 pub mod voice;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 
+use crate::audio::Mono;
 use crate::error::Result;
 use crate::text;
 use vad::Vad;
@@ -44,6 +47,19 @@ pub trait Recognizer {
         prompt: &str,
         progress: ProgressFn,
     ) -> Result<Vec<RecToken>>;
+}
+
+/// Something that places the known lyrics on an isolated voice, without recognizing it first.
+pub trait ForcedAligner {
+    /// One entry per word; `None` for words it cannot place. `starts_line[i]` is true when word
+    /// `i` starts a line. The confidence is 1, or 0 when the start of the word is doubtful.
+    fn align(
+        &self,
+        voice: &Mono,
+        words: &[String],
+        starts_line: &[bool],
+        progress: ProgressFn,
+    ) -> Result<Vec<Option<WordTime>>>;
 }
 
 /// Timing for one lyric word.

@@ -56,18 +56,23 @@ impl VoiceLevel {
 
     /// The dip before a syllable nearest to `expected` ms, inside `[from, to]`. `None` when that
     /// range is too small or too close to either end of the song.
-    pub fn onset_near(&self, expected: u64, from: u64, to: u64) -> Option<u64> {
-        let reach = 3 * ONSET_SPREAD_MS;
-        let lo = from.max(expected.saturating_sub(reach)) / STEP_MS;
-        let hi = to.min(expected + reach) / STEP_MS;
+    pub fn onset_near(&self, expected: u64, from: u64, to: u64, prior: Prior) -> Option<u64> {
+        let lo = from.max(expected.saturating_sub(3 * prior.before_ms)) / STEP_MS;
+        let hi = to.min(expected + 3 * prior.after_ms) / STEP_MS;
         let lo = (lo as usize).max(CONTEXT);
         let hi = (hi as usize + 1).min(self.db.len().saturating_sub(CONTEXT));
         let score = |i: usize| {
             let dip = self.mean(i, -2, 2);
             let rise = (self.mean(i, 3, 15) - dip).clamp(0.0, 20.0);
             let fall = (self.mean(i, -15, -4) - dip).clamp(0.0, 12.0);
-            let off = (i as f32 * STEP_MS as f32 - expected as f32) / ONSET_SPREAD_MS as f32;
-            rise + FALL_WEIGHT * fall - DISTANCE_COST * off * off
+            let off = i as f32 * STEP_MS as f32 - expected as f32;
+            let spread = if off < 0.0 {
+                prior.before_ms
+            } else {
+                prior.after_ms
+            };
+            let off = off / spread as f32;
+            rise + FALL_WEIGHT * fall - prior.cost * off * off
         };
         (lo..hi)
             .max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a)))
@@ -90,13 +95,36 @@ impl VoiceLevel {
     }
 }
 
+/// How far a syllable may be from where it is expected.
+#[derive(Clone, Copy, Debug)]
+pub struct Prior {
+    /// Spread towards earlier and later times; three times this is the limit.
+    before_ms: u64,
+    after_ms: u64,
+    /// Cost in dB at one spread.
+    cost: f32,
+}
+
+impl Prior {
+    /// Around a start found by the recognizer.
+    pub const RECOGNIZED: Self = Self {
+        before_ms: 120,
+        after_ms: 120,
+        cost: 5.0,
+    };
+    /// Around a start found by the forced aligner, which is rarely early.
+    pub const ALIGNED: Self = Self {
+        before_ms: 180,
+        after_ms: 60,
+        cost: 8.0,
+    };
+}
+
 /// Values needed on both sides of a candidate.
 const CONTEXT: usize = 15;
-// Chosen on ten songs together, two of them timed to the voice by ear (docs/HISTORY.md, "Line timing
-// on the vocal stem"); the result changes little around these values.
-const ONSET_SPREAD_MS: u64 = 120;
+// This and the priors were chosen on all benchmark songs together (docs/HISTORY.md, "Line timing on
+// the vocal stem" and "Forced alignment"); the result changes little around these values.
 const FALL_WEIGHT: f32 = 0.7;
-const DISTANCE_COST: f32 = 5.0;
 /// Below this the stem holds only breath and leftovers of the band.
 const QUIET_DB: f32 = -28.0;
 /// Shorter pauses are consonants or breaths inside a phrase.
@@ -117,12 +145,22 @@ mod tests {
         // Continuous singing with a short dip at 1.0-1.1 s.
         let mut l = vec![0.5; 20];
         l[10] = 0.05;
-        let at = stem(&l).onset_near(1200, 0, 2000).unwrap();
+        let at = stem(&l)
+            .onset_near(1200, 0, 2000, Prior::RECOGNIZED)
+            .unwrap();
         assert!((1000..=1100).contains(&at), "{at}");
         // Outside the allowed range it is not used.
-        assert!(stem(&l).onset_near(1200, 1150, 2000).unwrap() >= 1150);
+        assert!(
+            stem(&l)
+                .onset_near(1200, 1150, 2000, Prior::RECOGNIZED)
+                .unwrap()
+                >= 1150
+        );
         // A steady level keeps the expected time.
-        assert_eq!(stem(&[0.5; 20]).onset_near(1000, 0, 2000), Some(1000));
+        assert_eq!(
+            stem(&[0.5; 20]).onset_near(1000, 0, 2000, Prior::RECOGNIZED),
+            Some(1000)
+        );
     }
 
     #[test]
@@ -137,7 +175,7 @@ mod tests {
     #[test]
     fn empty_audio_has_no_onsets() {
         let v = VoiceLevel::new(&[], 16_000);
-        assert_eq!(v.onset_near(0, 0, 1000), None);
+        assert_eq!(v.onset_near(0, 0, 1000, Prior::RECOGNIZED), None);
         assert_eq!(v.end_after(0, 1000), None);
     }
 }

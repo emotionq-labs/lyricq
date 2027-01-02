@@ -1,5 +1,7 @@
 //! GUI operations without Tauri types, so they can be tested directly.
+use lyricq_core::align::ctc::CtcAligner;
 use lyricq_core::align::whisper::WhisperRecognizer;
+use lyricq_core::align::ForcedAligner;
 use lyricq_core::formats::{self, Format, WriteOptions};
 use lyricq_core::lyrics::{self, ParseOptions};
 use lyricq_core::models::{self, ModelInfo, Preset};
@@ -48,6 +50,7 @@ fn preset_models(p: Preset) -> Vec<&'static ModelInfo> {
     vec![
         models::find(p.model_name()).expect("preset model is registered"),
         models::find(models::SEPARATION_MODEL).expect("separation model is registered"),
+        models::find(models::ALIGNMENT_MODEL).expect("alignment model is registered"),
     ]
 }
 
@@ -212,6 +215,7 @@ pub type Report = Arc<dyn Fn(Progress) + Send + Sync>;
 pub struct Engine {
     recognizer: Option<(String, bool, WhisperRecognizer)>,
     separator: Option<lyricq_core::separate::Separator>,
+    aligner: Option<CtcAligner>,
 }
 
 fn ensure_model(info: &ModelInfo, report: &dyn Fn(Progress)) -> Result<PathBuf> {
@@ -256,6 +260,11 @@ impl Engine {
             let spath = ensure_model(sinfo, &*report)?;
             self.separator = Some(lyricq_core::separate::Separator::load(&spath).map_err(err)?);
         }
+        if self.aligner.is_none() {
+            let ainfo = models::find_or_err(models::ALIGNMENT_MODEL).map_err(err)?;
+            let apath = ensure_model(ainfo, &*report)?;
+            self.aligner = Some(CtcAligner::load(&apath).map_err(err)?);
+        }
         let reload = !matches!(&self.recognizer, Some((n, g, _)) if n == info.name && *g == gpu);
         if reload {
             report(Progress {
@@ -272,6 +281,7 @@ impl Engine {
             .separator
             .as_ref()
             .map(|s| s as &dyn pipeline::VocalSeparator);
+        let aligner = self.aligner.as_ref().map(|a| a as &dyn ForcedAligner);
         let opts = AlignOptions {
             language: req.language.clone().or_else(|| Some("auto".into())),
             level,
@@ -291,7 +301,10 @@ impl Engine {
                 detail: String::new(),
             })
         });
-        pipeline::align_file(&req.audio, &lyrics, rec, separator, &opts, progress).map_err(err)
+        pipeline::align_file(
+            &req.audio, &lyrics, rec, separator, aligner, &opts, progress,
+        )
+        .map_err(err)
     }
 }
 
