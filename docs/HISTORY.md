@@ -19,7 +19,8 @@ next steps in [ROADMAP.md](ROADMAP.md). `docs/` is documentation only and never 
 | 2026-12-22 | 0.1.0 | First release: CLI and app for macOS, Windows and Linux, in-app CLI install and updates |
 | 2027-01-01 | 0.2.0 | GUI redesign (the lyric sheet), playback on the audio clock, end nudge keys, edge snapping |
 | 2027-01-01 | 0.2.0 | Line starts and ends placed on the vocal stem, in both presets |
-| 2027-01-02 | — | Forced alignment of the lyrics on the vocal stem (CTC), in both presets |
+| 2027-01-02 | 0.3.0 | Forced alignment of the lyrics on the vocal stem (CTC), in both presets |
+| 2027-01-02 | 0.3.0 | Dragging in the overview; no more crash when quitting after an alignment (macOS) |
 
 ## Architecture
 
@@ -402,7 +403,7 @@ Final build on GPU, before → after; the 8 older references centred per song, t
   *Up, up, a little higher!* (−1.04 s). Trusting the aligner only up to 0.4-0.9 s would fix the latter but loses elsewhere.
 - It also corrects lines the recognizer put seconds away, e.g. *기억을 세탁하는 밤* around 2:00 with `accurate`.
 - Time for that song: 16 → 26 s (`fast`, GPU, M5 Pro); peak memory 5.3 → 6.0 GB.
-- Only measured on the GPU and on Korean and English songs. Word times come from the aligner too but have no reference yet.
+- Measured on the GPU and on Korean and English songs. On the CPU only that song was run (`fast`): the same times, 33 s. Word times come from the aligner too but have no reference yet.
 - The last word of a line can land behind an instrumental break, on the start of the next phrase (3 of 643 lines; *벌써
   웃음이 나* lasted 23 s too long). Hence the 3 s rule in step 10. Scores of line starts do not show this: compare ends too.
 - The model's file declares shapes that contradict a fixed window; tract needs `with_ignore_value_info(true)`.

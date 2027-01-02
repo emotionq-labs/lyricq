@@ -13,8 +13,8 @@ macOS, Windows and Linux.
 - **CLI and desktop editor**: the CLI for batches and scripts, the GUI editor to align and then fix lines by ear; both
   share `lyricq-core`.
 
-> Status: `0.2.0`. Lines start where the voice does: over ten songs,
-> 78 % of line starts are within 0.3 s of the reference and 97 % within 1 s with `accurate` (more numbers in
+> Status: `0.3.0`. Lines start where the voice does: over eleven songs,
+> 85 % of line starts are within 0.3 s of the reference and 98 % within 1 s with `accurate` (more numbers in
 > [docs/HISTORY.md](docs/HISTORY.md)). For subtitles that appear a little early, use `--offset -200`.
 
 ## Install
